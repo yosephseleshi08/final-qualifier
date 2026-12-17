@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Download,
   Eye,
@@ -22,10 +23,13 @@ import { CategoryVaultCard } from './components/CategoryVaultCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { FilePreviewModal } from './components/FilePreviewModal';
 import {
+  CATEGORY_COLORS,
+  CATEGORY_COLOR_ORDER,
   VAULT_PAGES,
   VAULT_PAGE_ORDER,
   type ToastMessage,
   type VaultCategory,
+  type VaultCategoryColor,
   type VaultFileRecord,
   type VaultPageType,
 } from './types/vault';
@@ -63,6 +67,7 @@ export default function App() {
 
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] = useState<VaultCategoryColor>('emerald');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [previewFile, setPreviewFile] = useState<VaultFileRecord | null>(null);
@@ -221,20 +226,28 @@ export default function App() {
   }, [files, categories, activePage, normalizedSearch]);
 
   const handleOpenCreateCategory = () => {
+    const nextColor =
+      CATEGORY_COLOR_ORDER[pageCategories.length % CATEGORY_COLOR_ORDER.length];
+    setNewCategoryColor(nextColor);
     setIsCreatingCategory(true);
     setNewCategoryName('');
     window.setTimeout(() => newCategoryInputRef.current?.focus(), 40);
   };
 
-  const handleCreateCategory = async (customName?: string): Promise<VaultCategory | null> => {
+  const handleCreateCategory = async (
+    customName?: string,
+    customColor?: VaultCategoryColor
+  ): Promise<VaultCategory | null> => {
     const name = (customName ?? newCategoryName).trim();
     if (!name) return null;
 
+    const chosenColor = customColor ?? newCategoryColor;
     const now = new Date().toISOString();
     const category: VaultCategory = {
       id: `cat_${activePage}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       pageType: activePage,
       name,
+      color: chosenColor,
       createdAt: now,
       updatedAt: now,
     };
@@ -280,6 +293,33 @@ export default function App() {
       pushToast({
         variant: 'error',
         title: 'Failed to rename vault',
+        detail: err instanceof Error ? err.message : 'Storage update failed.',
+      });
+    }
+  };
+
+  const handleChangeCategoryColor = async (
+    categoryId: string,
+    nextColor: VaultCategoryColor
+  ) => {
+    const target = categories.find((c) => c.id === categoryId);
+    if (!target) return;
+    const updated: VaultCategory = {
+      ...target,
+      color: nextColor,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await saveCategory(updated);
+      setCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
+      pushToast({
+        variant: 'info',
+        title: `Updated "${target.name}" color to ${CATEGORY_COLORS[nextColor].label}`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to update category color',
         detail: err instanceof Error ? err.message : 'Storage update failed.',
       });
     }
@@ -703,16 +743,52 @@ export default function App() {
             }}
             className="bg-slate-50 dark:bg-[#0c121e] border border-emerald-500/50 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4"
           >
-            <div className="flex items-center gap-3 flex-1 min-w-[240px]">
-              <FolderPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <input
-                ref={newCategoryInputRef}
-                type="text"
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder={`New ${activePageConfig.shortLabel} category name (e.g. Client A, Invoices, Q4 Reports)`}
-                className="w-full max-w-md px-3 py-2 text-sm bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
-              />
+            <div className="flex flex-wrap items-center gap-4 flex-1 min-w-[260px]">
+              <div className="flex items-center gap-3 flex-1 min-w-[240px]">
+                <FolderPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <input
+                  ref={newCategoryInputRef}
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder={`New ${activePageConfig.shortLabel} category name (e.g. Client A, Invoices, Q4 Reports)`}
+                  className="w-full max-w-md px-3 py-2 text-sm bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Category color"
+                className="flex items-center gap-1.5 shrink-0"
+              >
+                <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
+                  Color:
+                </span>
+                {CATEGORY_COLOR_ORDER.map((colorId) => {
+                  const option = CATEGORY_COLORS[colorId];
+                  const selected = newCategoryColor === colorId;
+                  return (
+                    <button
+                      key={colorId}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={option.label}
+                      title={option.label}
+                      onClick={() => setNewCategoryColor(colorId)}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                        option.swatchClass
+                      } ${
+                        selected
+                          ? 'ring-2 ring-offset-2 ring-offset-slate-50 dark:ring-offset-[#0c121e] ring-slate-900 dark:ring-white scale-110'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 text-white" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -920,6 +996,7 @@ export default function App() {
                   isFiltered={Boolean(normalizedSearch)}
                   onUploadFilesToCategory={handleUploadFiles}
                   onRenameCategory={handleRenameCategory}
+                  onChangeCategoryColor={handleChangeCategoryColor}
                   onRequestDeleteCategory={(cat, fileCount) =>
                     setPendingDeleteCategory({ category: cat, fileCount })
                   }

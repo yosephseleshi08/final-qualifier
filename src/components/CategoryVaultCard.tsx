@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  Palette,
   Pencil,
   Plus,
   Trash2,
@@ -17,8 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CATEGORY_COLORS,
+  CATEGORY_COLOR_ORDER,
   VAULT_PAGES,
   type VaultCategory,
+  type VaultCategoryColor,
   type VaultFileRecord,
 } from '../types/vault';
 import {
@@ -33,6 +37,7 @@ interface CategoryVaultCardProps {
   isFiltered: boolean;
   onUploadFilesToCategory: (files: FileList | File[], categoryId: string) => void;
   onRenameCategory: (categoryId: string, newName: string) => void;
+  onChangeCategoryColor: (categoryId: string, color: VaultCategoryColor) => void;
   onRequestDeleteCategory: (category: VaultCategory, fileCount: number) => void;
   onPreviewFile: (file: VaultFileRecord) => void;
   onDownloadFile: (file: VaultFileRecord) => void;
@@ -46,6 +51,7 @@ export function CategoryVaultCard({
   isFiltered,
   onUploadFilesToCategory,
   onRenameCategory,
+  onChangeCategoryColor,
   onRequestDeleteCategory,
   onPreviewFile,
   onDownloadFile,
@@ -53,8 +59,10 @@ export function CategoryVaultCard({
   onDeleteFile,
 }: CategoryVaultCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const colorMenuRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
 
   const [isRenamingCategory, setIsRenamingCategory] = useState(false);
   const [categoryDraft, setCategoryDraft] = useState(category.name);
@@ -62,7 +70,26 @@ export function CategoryVaultCard({
   const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState('');
 
+  useEffect(() => {
+    if (!isColorPickerOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (colorMenuRef.current && !colorMenuRef.current.contains(e.target as Node)) {
+        setIsColorPickerOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsColorPickerOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [isColorPickerOpen]);
+
   const pageConfig = VAULT_PAGES[category.pageType];
+  const colorTheme = CATEGORY_COLORS[category.color ?? 'emerald'];
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
   const commitCategoryRename = () => {
@@ -118,7 +145,7 @@ export function CategoryVaultCard({
       className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors ${
         isDragOver
           ? 'border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/20'
-          : 'border-slate-200 dark:border-slate-800'
+          : colorTheme.cardBorderClass
       }`}
     >
       <input
@@ -152,7 +179,11 @@ export function CategoryVaultCard({
             )}
           </button>
 
-          <Folder className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <div
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${colorTheme.iconBoxClass}`}
+          >
+            <Folder className="w-4 h-4" />
+          </div>
 
           {isRenamingCategory ? (
             <div className="flex items-center gap-2 flex-1 max-w-sm">
@@ -197,6 +228,8 @@ export function CategoryVaultCard({
                 {category.name}
               </h2>
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                <span className="font-sans">{colorTheme.label}</span>
+                <span aria-hidden="true">·</span>
                 <span>
                   {files.length} {files.length === 1 ? 'file' : 'files'}
                 </span>
@@ -211,11 +244,72 @@ export function CategoryVaultCard({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.addButtonClass}`}
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Files</span>
           </button>
+
+          {/* Category Color Picker */}
+          <div ref={colorMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setIsColorPickerOpen((prev) => !prev)}
+              aria-expanded={isColorPickerOpen}
+              aria-label={`Change color for ${category.name}`}
+              title={`Color: ${colorTheme.label}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70 rounded-md transition-colors cursor-pointer"
+            >
+              <span
+                aria-hidden="true"
+                className={`w-3 h-3 rounded-full ${colorTheme.swatchClass}`}
+              />
+              <Palette className="w-3.5 h-3.5" />
+            </button>
+
+            {isColorPickerOpen && (
+              <div
+                role="menu"
+                aria-label="Choose category color"
+                className="absolute right-0 mt-2 z-30 w-52 p-3 bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl space-y-2.5"
+              >
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Category color
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {CATEGORY_COLOR_ORDER.map((colorId) => {
+                    const option = CATEGORY_COLORS[colorId];
+                    const selected = (category.color ?? 'emerald') === colorId;
+                    return (
+                      <button
+                        key={colorId}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        aria-label={option.label}
+                        title={option.label}
+                        onClick={() => {
+                          onChangeCategoryColor(category.id, colorId);
+                          setIsColorPickerOpen(false);
+                        }}
+                        className={`h-8 rounded-md flex items-center justify-center border transition-transform hover:scale-105 cursor-pointer ${
+                          selected
+                            ? 'border-slate-900 dark:border-white bg-slate-100 dark:bg-slate-800'
+                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full ${option.swatchClass} flex items-center justify-center`}
+                        >
+                          {selected && <Check className="w-2.5 h-2.5 text-white" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
