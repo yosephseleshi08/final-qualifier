@@ -9,7 +9,11 @@ import {
   FileText,
   X,
 } from 'lucide-react';
-import type { VaultFileRecord } from '../types/vault';
+import {
+  CATEGORY_COLORS,
+  type VaultCategoryColor,
+  type VaultFileRecord,
+} from '../types/vault';
 import {
   decodeBufferAsText,
   downloadVaultFile,
@@ -22,6 +26,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 interface FilePreviewModalProps {
   file: VaultFileRecord | null;
   categoryName?: string;
+  categoryColor?: VaultCategoryColor;
   onClose: () => void;
   onDownloadNotify?: (file: VaultFileRecord) => void;
 }
@@ -29,6 +34,7 @@ interface FilePreviewModalProps {
 export function FilePreviewModal({
   file,
   categoryName,
+  categoryColor = 'emerald',
   onClose,
   onDownloadNotify,
 }: FilePreviewModalProps) {
@@ -105,14 +111,16 @@ export function FilePreviewModal({
     onDownloadNotify?.(file);
   };
 
+  const colorTheme = CATEGORY_COLORS[categoryColor];
+
   const renderTypeIcon = () => {
     if (file.pageType === 'excel') {
-      return <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
+      return <FileSpreadsheet className="w-4 h-4" />;
     }
     if (file.pageType === 'json') {
-      return <FileCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
+      return <FileCode className="w-4 h-4" />;
     }
-    return <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
+    return <FileText className="w-4 h-4" />;
   };
 
   const textLines = rawText.replace(/\r\n/g, '\n').split('\n');
@@ -130,9 +138,13 @@ export function FilePreviewModal({
         className="w-full max-w-5xl max-h-[88vh] flex flex-col bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shrink-0">
+        <div
+          className={`px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shrink-0 ${colorTheme.headerBgClass}`}
+        >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 flex items-center justify-center shrink-0">
+            <div
+              className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${colorTheme.iconBoxClass}`}
+            >
               {renderTypeIcon()}
             </div>
             <div className="min-w-0">
@@ -198,7 +210,7 @@ export function FilePreviewModal({
               >
                 {copied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <Check className={`w-3.5 h-3.5 ${colorTheme.textClass}`} />
                     <span>Copied</span>
                   </>
                 ) : (
@@ -213,7 +225,7 @@ export function FilePreviewModal({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.downloadButtonClass}`}
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download</span>

@@ -115,12 +115,12 @@ export function CategoryVaultCard({
 
   const renderFileIcon = (file: VaultFileRecord) => {
     if (file.pageType === 'excel') {
-      return <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+      return <FileSpreadsheet className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
     }
     if (file.pageType === 'json') {
-      return <FileCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+      return <FileCode className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
     }
-    return <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+    return <FileText className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
   };
 
   return (
@@ -142,10 +142,8 @@ export function CategoryVaultCard({
           onUploadFilesToCategory(e.dataTransfer.files, category.id);
         }
       }}
-      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors ${
-        isDragOver
-          ? 'border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/20'
-          : colorTheme.cardBorderClass
+      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors overflow-hidden ${
+        isDragOver ? colorTheme.dragOverClass : colorTheme.cardBorderClass
       }`}
     >
       <input
@@ -163,7 +161,9 @@ export function CategoryVaultCard({
       />
 
       {/* Category Header */}
-      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80">
+      <div
+        className={`px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 ${colorTheme.headerBgClass}`}
+      >
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
@@ -200,13 +200,13 @@ export function CategoryVaultCard({
                   }
                 }}
                 aria-label="Category name"
-                className="w-full px-2.5 py-1 text-sm font-medium bg-slate-50 dark:bg-[#080c14] border border-emerald-500/60 rounded-md text-slate-900 dark:text-white focus:outline-none"
+                className={`w-full px-2.5 py-1 text-sm font-medium bg-slate-50 dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none ${colorTheme.focusBorderClass}`}
               />
               <button
                 type="button"
                 onClick={commitCategoryRename}
                 aria-label="Save category name"
-                className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 rounded cursor-pointer"
+                className={`p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer ${colorTheme.textClass}`}
               >
                 <Check className="w-4 h-4" />
               </button>
@@ -228,7 +228,9 @@ export function CategoryVaultCard({
                 {category.name}
               </h2>
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-                <span className="font-sans">{colorTheme.label}</span>
+                <span className={`font-sans font-medium ${colorTheme.textClass}`}>
+                  {colorTheme.label}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span>
                   {files.length} {files.length === 1 ? 'file' : 'files'}
@@ -357,7 +359,7 @@ export function CategoryVaultCard({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 hover:border-emerald-500/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.browseHoverClass}`}
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Browse {pageConfig.shortLabel} Files</span>
@@ -388,13 +390,13 @@ export function CategoryVaultCard({
                               if (e.key === 'Escape') setRenamingFileId(null);
                             }}
                             aria-label="New file name"
-                            className="w-full px-2.5 py-1 text-sm bg-white dark:bg-[#080c14] border border-emerald-500/60 rounded-md text-slate-900 dark:text-white focus:outline-none"
+                            className={`w-full px-2.5 py-1 text-sm bg-white dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none ${colorTheme.focusBorderClass}`}
                           />
                           <button
                             type="button"
                             onClick={() => commitFileRename(file)}
                             aria-label="Save file name"
-                            className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 rounded cursor-pointer"
+                            className={`p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer ${colorTheme.textClass}`}
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -413,7 +415,7 @@ export function CategoryVaultCard({
                             <button
                               type="button"
                               onClick={() => onPreviewFile(file)}
-                              className="text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-emerald-700 dark:hover:text-emerald-400 truncate text-left transition-colors cursor-pointer"
+                              className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate text-left transition-colors cursor-pointer ${colorTheme.hoverTextClass}`}
                             >
                               {file.name}
                             </button>
@@ -459,7 +461,7 @@ export function CategoryVaultCard({
                         <button
                           type="button"
                           onClick={() => onDownloadFile(file)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.downloadButtonClass}`}
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>Download</span>

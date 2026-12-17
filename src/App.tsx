@@ -517,9 +517,11 @@ export default function App() {
     }
   };
 
-  const previewCategoryName = previewFile
-    ? categories.find((c) => c.id === previewFile.categoryId)?.name
+  const previewCategory = previewFile
+    ? categories.find((c) => c.id === previewFile.categoryId)
     : undefined;
+  const previewCategoryName = previewCategory?.name;
+  const previewCategoryColor = previewCategory?.color ?? 'emerald';
 
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#080c14] text-slate-900 dark:text-slate-100 transition-colors duration-150">
@@ -1015,6 +1017,7 @@ export default function App() {
       <FilePreviewModal
         file={previewFile}
         categoryName={previewCategoryName}
+        categoryColor={previewCategoryColor}
         onClose={() => setPreviewFile(null)}
         onDownloadNotify={(downloaded) =>
           pushToast({
