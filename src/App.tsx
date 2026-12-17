@@ -1,115 +1,80 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
   Download,
+  Eye,
+  FileCode,
   FileSpreadsheet,
+  FileText,
+  FolderPlus,
   Moon,
   Plus,
-  RotateCcw,
+  Search,
+  ShieldCheck,
   Sun,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { UniversalSheetGrid } from './components/UniversalSheetGrid';
-import type {
-  SheetFilterState,
-  UniversalRow,
-  UniversalSheet,
-  UniversalWorkbook,
-} from './types/audit';
-import { exportUniversalWorkbook } from './utils/excelExporter';
-import { buildSampleAuditFile } from './utils/sampleWorkbook';
-import { parseUniversalFiles } from './utils/workbookParser';
+import { CategoryVaultCard } from './components/CategoryVaultCard';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { FilePreviewModal } from './components/FilePreviewModal';
+import {
+  VAULT_PAGES,
+  VAULT_PAGE_ORDER,
+  type ToastMessage,
+  type VaultCategory,
+  type VaultFileRecord,
+  type VaultPageType,
+} from './types/vault';
+import {
+  buildVaultFileRecord,
+  downloadVaultFile,
+  formatBytes,
+  validateFileForPage,
+} from './utils/fileHelpers';
+import {
+  deleteCategoryAndFiles,
+  deleteFileById,
+  loadAllVaultData,
+  saveCategory,
+  saveFiles,
+  seedDefaultCategoriesIfEmpty,
+  updateFileRecord,
+} from './utils/vaultDb';
 
-const STORAGE_KEY = 'ridge_universal_lead_audit_v1';
-
-interface UndoSnapshot {
-  message: string;
-  previousWorkbook: UniversalWorkbook;
-  targetSheetName: string;
-}
-
-function loadSavedWorkbook(): UniversalWorkbook | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as UniversalWorkbook;
-    if (
-      parsed &&
-      typeof parsed.fileName === 'string' &&
-      Array.isArray(parsed.sheets) &&
-      parsed.sheets.length > 0
-    ) {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function createBlankWorkbook(): UniversalWorkbook {
-  const now = new Date().toISOString();
-  const defaultCols = [
-    'lead_id',
-    'display_name',
-    'city',
-    'state',
-    'website',
-    'verdict',
-    'proven_fact',
-    'target_trigger',
-    'channel',
-    'contact_value',
-    'batch',
-    'Prompt',
-  ];
-
-  return {
-    fileName: 'Blank Lead Audit Workbook',
-    loadedAt: now,
-    updatedAt: now,
-    sheets: [
-      {
-        id: `sheet_blank_${Date.now()}`,
-        name: 'SEND-NOW',
-        columns: defaultCols,
-        promptInjected: false,
-        rows: [],
-      },
-      {
-        id: `sheet_verify_${Date.now() + 1}`,
-        name: 'VERIFY-FIRST',
-        columns: [...defaultCols],
-        promptInjected: false,
-        rows: [],
-      },
-    ],
-  };
-}
+const THEME_STORAGE_KEY = 'ridge-vault-theme';
 
 export default function App() {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
+  const pageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const newCategoryInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [workbook, setWorkbook] = useState<UniversalWorkbook | null>(() =>
-    loadSavedWorkbook()
-  );
-  const [activeSheetName, setActiveSheetName] = useState<string>(() => {
-    const saved = loadSavedWorkbook();
-    return saved?.sheets[0]?.name ?? '';
-  });
-  const [filtersBySheet, setFiltersBySheet] = useState<
-    Record<string, SheetFilterState>
-  >({});
-  const [isDragging, setIsDragging] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [undoToast, setUndoToast] = useState<UndoSnapshot | null>(null);
+  const [activePage, setActivePage] = useState<VaultPageType>('excel');
+  const [categories, setCategories] = useState<VaultCategory[]>([]);
+  const [files, setFiles] = useState<VaultFileRecord[]>([]);
+  const [isLoadingVault, setIsLoadingVault] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  const [selectedUploadCategoryId, setSelectedUploadCategoryId] = useState<string>('');
+  const [isPageDragging, setIsPageDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const [isCreatingCategory, setIsCreatingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [previewFile, setPreviewFile] = useState<VaultFileRecord | null>(null);
+  const [pendingDeleteCategory, setPendingDeleteCategory] = useState<{
+    category: VaultCategory;
+    fileCount: number;
+  } | null>(null);
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
-      return localStorage.getItem('audit-theme') === 'light' ? 'light' : 'dark';
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
     }
@@ -123,673 +88,959 @@ export default function App() {
       root.classList.remove('dark');
     }
     try {
-      localStorage.setItem('audit-theme', theme);
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // ignore storage errors
     }
   }, [theme]);
 
   useEffect(() => {
-    try {
-      if (workbook) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(workbook));
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
+    let cancelled = false;
+    async function initVault() {
+      setIsLoadingVault(true);
+      try {
+        const data = await loadAllVaultData();
+        let loadedCategories = data.categories;
+        if (loadedCategories.length === 0) {
+          loadedCategories = await seedDefaultCategoriesIfEmpty(loadedCategories);
+        }
+        if (!cancelled) {
+          setCategories(loadedCategories);
+          setFiles(data.files);
+          setStorageError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStorageError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to initialize persistent browser storage.'
+          );
+        }
+      } finally {
+        if (!cancelled) setIsLoadingVault(false);
       }
-    } catch {
-      // ignore storage quota errors
     }
-  }, [workbook]);
-
-  useEffect(() => {
+    initVault();
     return () => {
-      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+      cancelled = true;
     };
   }, []);
 
-  const activeSheet: UniversalSheet | null = useMemo(() => {
-    if (!workbook || workbook.sheets.length === 0) return null;
-    return (
-      workbook.sheets.find((s) => s.name === activeSheetName) ??
-      workbook.sheets[0]
-    );
-  }, [workbook, activeSheetName]);
-
-  const totalRowsCount = useMemo(() => {
-    if (!workbook) return 0;
-    return workbook.sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
-  }, [workbook]);
-
-  const pushUndoToast = (snapshot: UndoSnapshot) => {
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setUndoToast(snapshot);
-    undoTimerRef.current = window.setTimeout(() => {
-      setUndoToast(null);
-    }, 8000);
+  const pushToast = (toast: Omit<ToastMessage, 'id'>) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 6500);
   };
 
-  const handleUndo = () => {
-    if (!undoToast) return;
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setWorkbook(undoToast.previousWorkbook);
-    setActiveSheetName(undoToast.targetSheetName);
-    setUndoToast(null);
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  const handleFiles = async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList).filter((f) =>
-      /\.(xlsx|xls|xlsm|csv)$/i.test(f.name)
-    );
-    if (files.length === 0) {
-      setErrorMsg('Please select an .xlsx, .xls, .xlsm, or .csv file.');
+  const activePageConfig = VAULT_PAGES[activePage];
+
+  const pageCategories = useMemo(
+    () => categories.filter((c) => c.pageType === activePage),
+    [categories, activePage]
+  );
+
+  // Keep selected upload target category synced to a valid category on the active page
+  useEffect(() => {
+    if (pageCategories.length === 0) {
+      setSelectedUploadCategoryId('');
       return;
     }
+    const stillValid = pageCategories.some((c) => c.id === selectedUploadCategoryId);
+    if (!stillValid) {
+      setSelectedUploadCategoryId(pageCategories[0].id);
+    }
+  }, [pageCategories, selectedUploadCategoryId]);
 
-    setErrorMsg(null);
-    setIsProcessing(true);
-    setUndoToast(null);
+  const countsByPage = useMemo(() => {
+    const counts: Record<VaultPageType, number> = {
+      excel: 0,
+      json: 0,
+      md: 0,
+      text: 0,
+    };
+    files.forEach((f) => {
+      counts[f.pageType] += 1;
+    });
+    return counts;
+  }, [files]);
+
+  const pageFiles = useMemo(
+    () => files.filter((f) => f.pageType === activePage),
+    [files, activePage]
+  );
+
+  const pageTotalBytes = useMemo(
+    () => pageFiles.reduce((sum, f) => sum + f.size, 0),
+    [pageFiles]
+  );
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const filesByCategory = useMemo(() => {
+    const map = new Map<string, VaultFileRecord[]>();
+    pageCategories.forEach((cat) => map.set(cat.id, []));
+
+    pageFiles.forEach((file) => {
+      if (
+        normalizedSearch &&
+        !file.name.toLowerCase().includes(normalizedSearch) &&
+        !file.fileTypeLabel.toLowerCase().includes(normalizedSearch)
+      ) {
+        return;
+      }
+      const list = map.get(file.categoryId);
+      if (list) {
+        list.push(file);
+      }
+    });
+    return map;
+  }, [pageCategories, pageFiles, normalizedSearch]);
+
+  const crossPageMatches = useMemo(() => {
+    if (!normalizedSearch) return [];
+    const categoryLookup = new Map(categories.map((c) => [c.id, c.name]));
+    return files
+      .filter((f) => f.pageType !== activePage)
+      .filter(
+        (f) =>
+          f.name.toLowerCase().includes(normalizedSearch) ||
+          f.fileTypeLabel.toLowerCase().includes(normalizedSearch) ||
+          (categoryLookup.get(f.categoryId) ?? '').toLowerCase().includes(normalizedSearch)
+      )
+      .map((f) => ({
+        file: f,
+        categoryName: categoryLookup.get(f.categoryId) ?? 'Vault',
+      }));
+  }, [files, categories, activePage, normalizedSearch]);
+
+  const handleOpenCreateCategory = () => {
+    setIsCreatingCategory(true);
+    setNewCategoryName('');
+    window.setTimeout(() => newCategoryInputRef.current?.focus(), 40);
+  };
+
+  const handleCreateCategory = async (customName?: string): Promise<VaultCategory | null> => {
+    const name = (customName ?? newCategoryName).trim();
+    if (!name) return null;
+
+    const now = new Date().toISOString();
+    const category: VaultCategory = {
+      id: `cat_${activePage}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      pageType: activePage,
+      name,
+      createdAt: now,
+      updatedAt: now,
+    };
 
     try {
-      const parsed = await parseUniversalFiles(files);
-      if (parsed.sheets.length === 0) {
-        setErrorMsg('No readable worksheets or columns found in the uploaded file.');
+      await saveCategory(category);
+      setCategories((prev) => [...prev, category]);
+      setSelectedUploadCategoryId(category.id);
+      setNewCategoryName('');
+      setIsCreatingCategory(false);
+      pushToast({
+        variant: 'success',
+        title: `Created vault "${category.name}"`,
+        detail: `Ready for ${activePageConfig.shortLabel} files.`,
+      });
+      return category;
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to create vault',
+        detail: err instanceof Error ? err.message : 'Storage write error.',
+      });
+      return null;
+    }
+  };
+
+  const handleRenameCategory = async (categoryId: string, nextName: string) => {
+    const target = categories.find((c) => c.id === categoryId);
+    if (!target) return;
+    const updated: VaultCategory = {
+      ...target,
+      name: nextName,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await saveCategory(updated);
+      setCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
+      pushToast({
+        variant: 'info',
+        title: `Renamed vault to "${nextName}"`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to rename vault',
+        detail: err instanceof Error ? err.message : 'Storage update failed.',
+      });
+    }
+  };
+
+  const handleConfirmDeleteCategory = async () => {
+    if (!pendingDeleteCategory) return;
+    const { category, fileCount } = pendingDeleteCategory;
+    try {
+      await deleteCategoryAndFiles(category.id);
+      setCategories((prev) => prev.filter((c) => c.id !== category.id));
+      setFiles((prev) => prev.filter((f) => f.categoryId !== category.id));
+      if (previewFile && previewFile.categoryId === category.id) {
+        setPreviewFile(null);
+      }
+      setPendingDeleteCategory(null);
+      pushToast({
+        variant: 'info',
+        title: `Deleted vault "${category.name}"`,
+        detail:
+          fileCount > 0
+            ? `Removed ${fileCount} stored ${fileCount === 1 ? 'file' : 'files'}.`
+            : undefined,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to delete vault',
+        detail: err instanceof Error ? err.message : 'Storage delete failed.',
+      });
+    }
+  };
+
+  const handleUploadFiles = async (
+    fileList: FileList | File[],
+    explicitCategoryId?: string
+  ) => {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    setIsUploading(true);
+    try {
+      const validFiles: File[] = [];
+      const rejectedOutcomes: Array<{
+        message: string;
+        suggestedPage?: VaultPageType;
+      }> = [];
+
+      incoming.forEach((file) => {
+        const outcome = validateFileForPage(file.name, activePage);
+        if (outcome.accepted) {
+          validFiles.push(file);
+        } else {
+          rejectedOutcomes.push({
+            message:
+              outcome.errorMessage ??
+              `Rejected "${file.name}" on ${activePageConfig.shortLabel} page.`,
+            suggestedPage: outcome.suggestedPage,
+          });
+        }
+      });
+
+      // Notify on every rejected file (or summarize if many)
+      if (rejectedOutcomes.length > 0) {
+        const first = rejectedOutcomes[0];
+        pushToast({
+          variant: 'error',
+          title:
+            rejectedOutcomes.length === 1
+              ? 'Wrong file type rejected'
+              : `${rejectedOutcomes.length} invalid files rejected`,
+          detail: first.message,
+          actionLabel: first.suggestedPage
+            ? `Go to ${VAULT_PAGES[first.suggestedPage].shortLabel} page`
+            : undefined,
+          actionPage: first.suggestedPage,
+        });
+      }
+
+      if (validFiles.length === 0) {
         return;
       }
 
-      setWorkbook(parsed);
-      setActiveSheetName(parsed.sheets[0].name);
-      setFiltersBySheet({});
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to parse spreadsheet file.'
-      );
-    } finally {
-      setIsProcessing(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      let targetCategoryId = explicitCategoryId || selectedUploadCategoryId;
+      if (!targetCategoryId || !pageCategories.some((c) => c.id === targetCategoryId)) {
+        const created = await handleCreateCategory(`General ${activePageConfig.shortLabel}`);
+        if (!created) return;
+        targetCategoryId = created.id;
       }
-    }
-  };
 
-  const handleLoadSample = async () => {
-    const sampleFile = buildSampleAuditFile();
-    await handleFiles([sampleFile]);
-  };
-
-  const handleStartBlank = () => {
-    const blank = createBlankWorkbook();
-    setWorkbook(blank);
-    setActiveSheetName(blank.sheets[0].name);
-    setFiltersBySheet({});
-    setErrorMsg(null);
-    setUndoToast(null);
-  };
-
-  const handleClearWorkspace = () => {
-    setWorkbook(null);
-    setActiveSheetName('');
-    setFiltersBySheet({});
-    setUndoToast(null);
-    setErrorMsg(null);
-  };
-
-  const handleExport = async () => {
-    if (!workbook) return;
-    setIsExporting(true);
-    setErrorMsg(null);
-    try {
-      await exportUniversalWorkbook(workbook);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Failed to generate Excel download.'
+      const builtRecords = await Promise.all(
+        validFiles.map((f) => buildVaultFileRecord(f, activePage, targetCategoryId))
       );
+
+      await saveFiles(builtRecords);
+      setFiles((prev) => [...builtRecords, ...prev]);
+
+      const warningCount = builtRecords.filter((r) => Boolean(r.validationWarning)).length;
+      const targetCatName =
+        categories.find((c) => c.id === targetCategoryId)?.name ?? 'vault';
+
+      if (warningCount > 0) {
+        const firstWarn = builtRecords.find((r) => r.validationWarning);
+        pushToast({
+          variant: 'warning',
+          title: `Stored ${builtRecords.length} ${builtRecords.length === 1 ? 'file' : 'files'} with syntax warning`,
+          detail: firstWarn?.validationWarning,
+        });
+      } else {
+        pushToast({
+          variant: 'success',
+          title: `Stored ${builtRecords.length} ${builtRecords.length === 1 ? 'file' : 'files'}`,
+          detail: `Saved to "${targetCatName}".`,
+        });
+      }
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Upload failed',
+        detail: err instanceof Error ? err.message : 'Unable to save files.',
+      });
     } finally {
-      setIsExporting(false);
+      setIsUploading(false);
     }
   };
 
-  const handleUpdateCell = (
-    sheetName: string,
-    rowId: string,
-    column: string,
-    value: string
-  ) => {
-    setWorkbook((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        updatedAt: new Date().toISOString(),
-        sheets: prev.sheets.map((sheet) => {
-          if (sheet.name !== sheetName) return sheet;
-          return {
-            ...sheet,
-            rows: sheet.rows.map((row) =>
-              row.id === rowId
-                ? { ...row, cells: { ...row.cells, [column]: value } }
-                : row
-            ),
-          };
-        }),
-      };
-    });
-  };
+  const handleRenameFile = async (fileId: string, newName: string) => {
+    const target = files.find((f) => f.id === fileId);
+    if (!target) return;
 
-  const handleAddRow = (sheetName: string) => {
-    if (!workbook) return;
-    const targetSheet = workbook.sheets.find((s) => s.name === sheetName);
-    if (!targetSheet) return;
-
-    const previousWorkbook = workbook;
-    const blankCells: Record<string, string> = {};
-    targetSheet.columns.forEach((col) => {
-      blankCells[col] = '';
-    });
-
-    const newRow: UniversalRow = {
-      id: `${targetSheet.id}_manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      cells: blankCells,
+    const updated: VaultFileRecord = {
+      ...target,
+      name: newName,
+      updatedAt: new Date().toISOString(),
     };
 
-    setWorkbook({
-      ...workbook,
-      updatedAt: new Date().toISOString(),
-      sheets: workbook.sheets.map((sheet) =>
-        sheet.name === sheetName
-          ? { ...sheet, rows: [newRow, ...sheet.rows] }
-          : sheet
-      ),
-    });
-
-    // Clear active filters on this sheet so the new blank row is visible immediately
-    setFiltersBySheet((prev) => ({
-      ...prev,
-      [sheetName]: { search: '', columnFilters: {} },
-    }));
-
-    pushUndoToast({
-      message: `Added new row to ${sheetName}`,
-      previousWorkbook,
-      targetSheetName: sheetName,
-    });
-  };
-
-  const handleDeleteRows = (sheetName: string, rowIds: string[]) => {
-    if (!workbook || rowIds.length === 0) return;
-    const idSet = new Set(rowIds);
-    const previousWorkbook = workbook;
-
-    setWorkbook({
-      ...workbook,
-      updatedAt: new Date().toISOString(),
-      sheets: workbook.sheets.map((sheet) =>
-        sheet.name === sheetName
-          ? { ...sheet, rows: sheet.rows.filter((r) => !idSet.has(r.id)) }
-          : sheet
-      ),
-    });
-
-    pushUndoToast({
-      message: `Deleted ${rowIds.length} row${rowIds.length === 1 ? '' : 's'} from ${sheetName}`,
-      previousWorkbook,
-      targetSheetName: sheetName,
-    });
-  };
-
-  const handleMoveRows = (
-    fromSheetName: string,
-    rowIds: string[],
-    targetSheetName: string
-  ) => {
-    if (!workbook || fromSheetName === targetSheetName || rowIds.length === 0) return;
-    const sourceSheet = workbook.sheets.find((s) => s.name === fromSheetName);
-    const targetSheet = workbook.sheets.find((s) => s.name === targetSheetName);
-    if (!sourceSheet || !targetSheet) return;
-
-    const idSet = new Set(rowIds);
-    const rowsToMove = sourceSheet.rows.filter((r) => idSet.has(r.id));
-    if (rowsToMove.length === 0) return;
-
-    const previousWorkbook = workbook;
-
-    // Build case-insensitive lookup so fields carry cleanly across sheets
-    const mappedRows: UniversalRow[] = rowsToMove.map((row) => {
-      const lowerCellLookup = new Map<string, string>();
-      Object.entries(row.cells).forEach(([k, v]) => {
-        lowerCellLookup.set(k.trim().toLowerCase(), v);
+    try {
+      await updateFileRecord(updated);
+      setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
+      if (previewFile?.id === fileId) {
+        setPreviewFile(updated);
+      }
+      pushToast({
+        variant: 'info',
+        title: `Renamed file to "${newName}"`,
       });
-
-      const nextCells: Record<string, string> = {};
-      targetSheet.columns.forEach((col) => {
-        if (Object.prototype.hasOwnProperty.call(row.cells, col)) {
-          nextCells[col] = row.cells[col] ?? '';
-        } else {
-          nextCells[col] = lowerCellLookup.get(col.trim().toLowerCase()) ?? '';
-        }
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Rename failed',
+        detail: err instanceof Error ? err.message : 'Unable to update file name.',
       });
+    }
+  };
 
-      return {
-        id: row.id,
-        cells: nextCells,
-      };
-    });
+  const handleDeleteFile = async (file: VaultFileRecord) => {
+    try {
+      await deleteFileById(file.id);
+      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      if (previewFile?.id === file.id) {
+        setPreviewFile(null);
+      }
+      pushToast({
+        variant: 'info',
+        title: `Deleted "${file.name}"`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Delete failed',
+        detail: err instanceof Error ? err.message : 'Unable to delete file.',
+      });
+    }
+  };
 
-    setWorkbook({
-      ...workbook,
-      updatedAt: new Date().toISOString(),
-      sheets: workbook.sheets.map((sheet) => {
-        if (sheet.name === fromSheetName) {
-          return {
-            ...sheet,
-            rows: sheet.rows.filter((r) => !idSet.has(r.id)),
-          };
-        }
-        if (sheet.name === targetSheetName) {
-          return {
-            ...sheet,
-            rows: [...mappedRows, ...sheet.rows],
-          };
-        }
-        return sheet;
-      }),
-    });
-
-    pushUndoToast({
-      message: `Moved ${rowsToMove.length} row${rowsToMove.length === 1 ? '' : 's'} from ${fromSheetName} to ${targetSheetName}`,
-      previousWorkbook,
-      targetSheetName: fromSheetName,
+  const handleDownloadFile = (file: VaultFileRecord) => {
+    downloadVaultFile(file);
+    pushToast({
+      variant: 'success',
+      title: `Downloading "${file.name}"`,
+      detail: `${file.fileTypeLabel} · ${formatBytes(file.size)}`,
     });
   };
 
-  const triggerFilePicker = () => {
-    fileInputRef.current?.click();
+  const renderPageIcon = (pageId: VaultPageType) => {
+    switch (pageId) {
+      case 'excel':
+        return <FileSpreadsheet className="w-4 h-4 shrink-0" />;
+      case 'json':
+        return <FileCode className="w-4 h-4 shrink-0" />;
+      case 'md':
+      case 'text':
+      default:
+        return <FileText className="w-4 h-4 shrink-0" />;
+    }
   };
 
-  const renderThemeSwitcher = () => (
-    <div
-      role="group"
-      aria-label="Color theme"
-      className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#080c14] border border-slate-200 dark:border-slate-800 rounded-md shrink-0"
-    >
-      <button
-        type="button"
-        onClick={() => setTheme('light')}
-        aria-pressed={theme === 'light'}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-          theme === 'light'
-            ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
-            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
-        }`}
-      >
-        <Sun className="w-3.5 h-3.5" />
-        <span>Light</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => setTheme('dark')}
-        aria-pressed={theme === 'dark'}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-          theme === 'dark'
-            ? 'bg-slate-800 text-white border border-slate-700'
-            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
-        }`}
-      >
-        <Moon className="w-3.5 h-3.5" />
-        <span>Dark</span>
-      </button>
-    </div>
-  );
-
-  const activeFilterState: SheetFilterState = activeSheet
-    ? filtersBySheet[activeSheet.name] ?? { search: '', columnFilters: {} }
-    : { search: '', columnFilters: {} };
-
-  const headerSheets = workbook ? workbook.sheets.slice(0, 5) : [];
+  const previewCategoryName = previewFile
+    ? categories.find((c) => c.id === previewFile.categoryId)?.name
+    : undefined;
 
   return (
-    <div
-      className="min-h-screen flex flex-col bg-white dark:bg-[#080c14] text-slate-900 dark:text-slate-100 transition-colors duration-150"
-      onDragOver={(e) => {
-        if (workbook) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        if (workbook && e.dataTransfer.files.length > 0) {
-          e.preventDefault();
-          handleFiles(e.dataTransfer.files);
-        }
-      }}
-    >
+    <div className="min-h-screen flex flex-col bg-white dark:bg-[#080c14] text-slate-900 dark:text-slate-100 transition-colors duration-150">
       <input
-        ref={fileInputRef}
+        ref={pageFileInputRef}
         type="file"
         multiple
-        accept=".xlsx,.xls,.xlsm,.csv"
+        accept={activePageConfig.acceptAttr}
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            handleFiles(e.target.files);
+            handleUploadFiles(e.target.files);
+            e.target.value = '';
           }
         }}
       />
 
       {/* Top Bar Contract: 3 zones */}
-      <header className="bg-white/90 dark:bg-[#080c14]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 sticky top-0 z-40">
+      <header className="bg-white/95 dark:bg-[#080c14]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 sticky top-0 z-40">
         <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Title */}
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            Ridge Creative Lead Auditor
+            <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Ridge File Vault</span>
           </a>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
-            {workbook ? (
-              headerSheets.map((s) => (
+          {/* Zone 2: 4 Format Pages Navigation */}
+          <nav
+            aria-label="File format vaults"
+            className="hidden md:flex items-center gap-7 h-full"
+          >
+            {VAULT_PAGE_ORDER.map((pageId) => {
+              const cfg = VAULT_PAGES[pageId];
+              const isActive = activePage === pageId;
+              const count = countsByPage[pageId];
+              return (
                 <button
-                  key={s.id}
+                  key={pageId}
                   type="button"
-                  onClick={() => setActiveSheetName(s.name)}
-                  className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeSheet?.name === s.name
+                  onClick={() => {
+                    setActivePage(pageId);
+                    setIsCreatingCategory(false);
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative h-full inline-flex items-center gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
                       ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                      : ''
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  {s.name}
+                  {renderPageIcon(pageId)}
+                  <span>{cfg.shortLabel}</span>
+                  <span className="font-mono tabular-nums text-xs text-slate-400 dark:text-slate-500">
+                    ({count})
+                  </span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-600 dark:bg-emerald-400 rounded-t"
+                    />
+                  )}
                 </button>
-              ))
-            ) : (
-              <>
-                <span className="whitespace-nowrap shrink-0">Universal Ingestion</span>
-                <span className="whitespace-nowrap shrink-0">Prompt Injection</span>
-                <span className="whitespace-nowrap shrink-0">Inline Editing</span>
-                <span className="whitespace-nowrap shrink-0">Workbook Export</span>
-              </>
-            )}
+              );
+            })}
           </nav>
 
+          {/* Zone 3: 1 Primary Action */}
           <div className="flex items-center shrink-0">
-            {workbook ? (
-              <button
-                type="button"
-                onClick={handleExport}
-                disabled={isExporting}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>
-                  {isExporting
-                    ? 'Generating .xlsx...'
-                    : 'Export Edited Excel (.xlsx)'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={triggerFilePicker}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload Workbook</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleOpenCreateCategory}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Category</span>
+            </button>
           </div>
         </div>
+
+        {/* Mobile Format Switcher */}
+        <nav
+          aria-label="Mobile file format vaults"
+          className="md:hidden border-t border-slate-200 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto"
+        >
+          {VAULT_PAGE_ORDER.map((pageId) => {
+            const cfg = VAULT_PAGES[pageId];
+            const isActive = activePage === pageId;
+            return (
+              <button
+                key={pageId}
+                type="button"
+                onClick={() => {
+                  setActivePage(pageId);
+                  setIsCreatingCategory(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35'
+                    : 'text-slate-600 dark:text-slate-400 border border-transparent'
+                }`}
+              >
+                <span>{cfg.shortLabel}</span>
+                <span className="font-mono tabular-nums text-[11px] opacity-75">
+                  ({countsByPage[pageId]})
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-8 space-y-6">
-        {errorMsg && (
+        {storageError && (
           <div
             role="alert"
-            className="bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 rounded-lg px-5 py-3.5 text-sm flex items-center justify-between gap-4"
+            className="bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 rounded-lg px-5 py-3.5 text-sm flex items-center gap-3"
           >
-            <span>{errorMsg}</span>
-            <button
-              type="button"
-              onClick={() => setErrorMsg(null)}
-              className="text-xs font-medium underline underline-offset-2 shrink-0 cursor-pointer"
-            >
-              Dismiss
-            </button>
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{storageError}</span>
           </div>
         )}
 
-        {!workbook ? (
-          /* Drag-and-Drop Intake */
-          <div className="max-w-4xl mx-auto py-8 space-y-8">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-3">
-                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-                  Universal Excel Lead Auditor &amp; Inline Editor
-                </h1>
-                <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
-                  Drop any multi-sheet <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">.xlsx</span>, <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">.xls</span>, or <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">.csv</span> workbook. Every sheet and column is preserved verbatim with an automatic editable <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">Prompt</span> column injected on every tab.
-                </p>
-              </div>
-              {renderThemeSwitcher()}
-            </div>
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                if (e.dataTransfer.files.length > 0) {
-                  handleFiles(e.dataTransfer.files);
-                }
-              }}
-              className={`bg-slate-50/70 dark:bg-[#0c121e] border-2 border-dashed rounded-xl p-14 flex flex-col items-center justify-center text-center transition-colors ${
-                isDragging
-                  ? 'border-emerald-600 dark:border-emerald-400 bg-emerald-50 dark:bg-emerald-950/20'
-                  : 'border-slate-300 dark:border-slate-700 hover:border-emerald-500/60'
-              }`}
-            >
-              <div className="w-14 h-14 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mb-6">
-                <FileSpreadsheet className="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
-              </div>
-
-              <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
-                {isProcessing
-                  ? 'Parsing worksheets and detecting headers...'
-                  : 'Drag & drop your lead master workbook'}
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 max-w-lg">
-                Preserves exact sheet tabs, original columns, and cell values while adding inline spreadsheet editing, row drawer inspection, auto-save, and clean Excel export.
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={triggerFilePicker}
-                  disabled={isProcessing}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>Select .xlsx / .xls / .csv</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleLoadSample}
-                  disabled={isProcessing}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#080c14] border border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Load Sample Lead Master
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleStartBlank}
-                  disabled={isProcessing}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Start Blank Workbook</span>
-                </button>
-              </div>
+        {/* Page Title + Workspace Toolbar */}
+        <div className="flex flex-wrap items-end justify-between gap-6">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
+              {activePageConfig.label} Vault
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+              {activePageConfig.description}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums pt-1">
+              <span>
+                {pageCategories.length}{' '}
+                {pageCategories.length === 1 ? 'category' : 'categories'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {pageFiles.length} {pageFiles.length === 1 ? 'file' : 'files'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{formatBytes(pageTotalBytes)} stored</span>
+              <span aria-hidden="true">·</span>
+              <span>Accepts {activePageConfig.extensions.join(', ')}</span>
             </div>
           </div>
-        ) : (
-          /* Active Spreadsheet Workspace */
-          <div className="space-y-5">
-            {/* Workspace Control Strip */}
-            <div className="bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-              <div className="min-w-0">
-                <h1 className="text-base font-semibold text-slate-900 dark:text-white truncate">
-                  {workbook.fileName}
-                </h1>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-                  <span>{workbook.sheets.length} sheets</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{totalRowsCount.toLocaleString()} total rows</span>
-                  {activeSheet && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{activeSheet.columns.length} columns on {activeSheet.name}</span>
-                    </>
-                  )}
-                  <span aria-hidden="true">·</span>
-                  <span>Auto-saved</span>
-                </div>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {renderThemeSwitcher()}
-
-                <button
-                  type="button"
-                  onClick={triggerFilePicker}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Load New File</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClearWorkspace}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-800 hover:border-rose-400/60 hover:text-rose-700 dark:hover:text-rose-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Close File</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExport}
-                  disabled={isExporting}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>
-                    {isExporting
-                      ? 'Exporting...'
-                      : 'Export Edited Excel (.xlsx)'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Dynamic Sheet Navigation Tabs */}
-            <div
-              role="tablist"
-              aria-label="Workbook sheets"
-              className="flex items-center gap-1.5 p-1.5 bg-slate-100 dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto"
-            >
-              {workbook.sheets.map((sheet) => {
-                const isActive = activeSheet?.name === sheet.name;
-                return (
-                  <button
-                    key={sheet.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setActiveSheetName(sheet.name)}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isActive
-                        ? 'bg-white dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-emerald-500/35 shadow-xs dark:shadow-none'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
-                    }`}
-                  >
-                    <span>{sheet.name}</span>
-                    <span
-                      className={`font-mono tabular-nums text-[11px] ${
-                        isActive
-                          ? 'text-emerald-600 dark:text-emerald-200'
-                          : 'text-slate-400 dark:text-slate-500'
-                      }`}
-                    >
-                      ({sheet.rows.length})
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Sheet Editable Spreadsheet Grid */}
-            {activeSheet && (
-              <UniversalSheetGrid
-                sheet={activeSheet}
-                allSheetNames={workbook.sheets.map((s) => s.name)}
-                filterState={activeFilterState}
-                onFilterChange={(next) =>
-                  setFiltersBySheet((prev) => ({
-                    ...prev,
-                    [activeSheet.name]: next,
-                  }))
-                }
-                onAddRow={() => handleAddRow(activeSheet.name)}
-                onUpdateCell={(rowId, column, value) =>
-                  handleUpdateCell(activeSheet.name, rowId, column, value)
-                }
-                onMoveRows={(rowIds, targetSheetName) =>
-                  handleMoveRows(activeSheet.name, rowIds, targetSheetName)
-                }
-                onDeleteRows={(rowIds) =>
-                  handleDeleteRows(activeSheet.name, rowIds)
-                }
+          <div className="flex flex-wrap items-center gap-3 shrink-0 w-full lg:w-auto">
+            {/* Global Search */}
+            <div className="relative flex-1 sm:w-72 sm:flex-none">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search files across vaults..."
+                aria-label="Search files across vaults"
+                className="w-full pl-9 pr-8 py-2 text-xs bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 dark:focus:border-emerald-400 transition-colors"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Light / Dark Mode Switcher */}
+            <div
+              role="group"
+              aria-label="Color theme"
+              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-md shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-pressed={theme === 'light'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  theme === 'light'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                <span>Light</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-pressed={theme === 'dark'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  theme === 'dark'
+                    ? 'bg-slate-800 text-white border border-slate-700'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span>Dark</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Inline New Category Form */}
+        {isCreatingCategory && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateCategory();
+            }}
+            className="bg-slate-50 dark:bg-[#0c121e] border border-emerald-500/50 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-3 flex-1 min-w-[240px]">
+              <FolderPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <input
+                ref={newCategoryInputRef}
+                type="text"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder={`New ${activePageConfig.shortLabel} category name (e.g. Client A, Invoices, Q4 Reports)`}
+                className="w-full max-w-md px-3 py-2 text-sm bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCreatingCategory(false);
+                  setNewCategoryName('');
+                }}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!newCategoryName.trim()}
+                className="px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                Create Vault
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Page Upload Dropzone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsPageDragging(true);
+          }}
+          onDragLeave={() => setIsPageDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsPageDragging(false);
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              handleUploadFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`rounded-xl border-2 border-dashed px-6 py-6 flex flex-wrap items-center justify-between gap-5 transition-colors ${
+            isPageDragging
+              ? 'border-emerald-600 dark:border-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/20'
+              : 'border-slate-300 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0c121e]/70 hover:border-emerald-500/50'
+          }`}
+        >
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-11 h-11 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+              <Upload className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                {isUploading
+                  ? 'Validating and saving files...'
+                  : `Drop ${activePageConfig.extensions.join(', ')} files to store in this vault`}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Strict format protection active — non-{activePageConfig.shortLabel} files are automatically rejected.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {pageCategories.length > 0 && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="upload-target-vault"
+                  className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                >
+                  Save into:
+                </label>
+                <select
+                  id="upload-target-vault"
+                  value={selectedUploadCategoryId}
+                  onChange={(e) => setSelectedUploadCategoryId(e.target.value)}
+                  className="px-3 py-2 text-xs font-medium bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  {pageCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => pageFileInputRef.current?.click()}
+              disabled={isUploading}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload {activePageConfig.shortLabel} Files</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Cross-page Global Search Matches */}
+        {normalizedSearch && crossPageMatches.length > 0 && (
+          <section className="bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+              <h2 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Matches on other pages ({crossPageMatches.length})
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Click a file to preview or jump to its page
+              </span>
+            </div>
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {crossPageMatches.slice(0, 8).map(({ file, categoryName }) => (
+                <li
+                  key={file.id}
+                  className="px-5 py-3 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-[#080c14]/60 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile(file)}
+                      className="text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-emerald-700 dark:hover:text-emerald-400 truncate text-left cursor-pointer"
+                    >
+                      {file.name}
+                    </button>
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                        {VAULT_PAGES[file.pageType].shortLabel} page
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{categoryName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile(file)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Preview</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadFile(file)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePage(file.pageType)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-md cursor-pointer"
+                    >
+                      <span>Open {VAULT_PAGES[file.pageType].shortLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Category Vaults List */}
+        {isLoadingVault ? (
+          <div className="space-y-4">
+            {[0, 1].map((idx) => (
+              <div
+                key={idx}
+                className="h-36 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0c121e] animate-pulse"
+              />
+            ))}
+          </div>
+        ) : pageCategories.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c121e] px-6 py-14 text-center space-y-4">
+            <div className="w-12 h-12 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 flex items-center justify-center mx-auto">
+              <FolderPlus className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+                No {activePageConfig.shortLabel} categories yet
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                Create a vault category to organize your {activePageConfig.extensions.join(', ')} files, or drop files directly into the upload area above.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenCreateCategory}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded-md transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create First Category</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {pageCategories.map((category) => {
+              const catFiles = filesByCategory.get(category.id) ?? [];
+              return (
+                <CategoryVaultCard
+                  key={category.id}
+                  category={category}
+                  files={catFiles}
+                  isFiltered={Boolean(normalizedSearch)}
+                  onUploadFilesToCategory={handleUploadFiles}
+                  onRenameCategory={handleRenameCategory}
+                  onRequestDeleteCategory={(cat, fileCount) =>
+                    setPendingDeleteCategory({ category: cat, fileCount })
+                  }
+                  onPreviewFile={(file) => setPreviewFile(file)}
+                  onDownloadFile={handleDownloadFile}
+                  onRenameFile={handleRenameFile}
+                  onDeleteFile={handleDeleteFile}
+                />
+              );
+            })}
           </div>
         )}
       </main>
 
-      {/* 1-Click Undo Toast */}
-      {undoToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-white dark:bg-[#0c121e] border border-emerald-500/40 shadow-xl rounded-lg px-4 py-3 flex items-center gap-4 text-sm">
-          <span className="text-slate-900 dark:text-slate-100">
-            {undoToast.message}
-          </span>
-          <button
-            type="button"
-            onClick={handleUndo}
-            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white dark:text-slate-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Undo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setUndoToast(null)}
-            aria-label="Dismiss undo notification"
-            className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+      {/* File Preview Modal */}
+      <FilePreviewModal
+        file={previewFile}
+        categoryName={previewCategoryName}
+        onClose={() => setPreviewFile(null)}
+        onDownloadNotify={(downloaded) =>
+          pushToast({
+            variant: 'success',
+            title: `Downloading "${downloaded.name}"`,
+            detail: `${downloaded.fileTypeLabel} · ${formatBytes(downloaded.size)}`,
+          })
+        }
+      />
+
+      {/* Category Deletion Confirmation */}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteCategory)}
+        title={
+          pendingDeleteCategory
+            ? `Delete "${pendingDeleteCategory.category.name}"?`
+            : 'Delete vault?'
+        }
+        message={
+          pendingDeleteCategory && pendingDeleteCategory.fileCount > 0
+            ? `This vault contains ${pendingDeleteCategory.fileCount} stored ${
+                pendingDeleteCategory.fileCount === 1 ? 'file' : 'files'
+              }. Deleting the vault will permanently remove all files inside it.`
+            : 'This empty vault will be permanently removed.'
+        }
+        confirmLabel="Delete Vault"
+        onConfirm={handleConfirmDeleteCategory}
+        onCancel={() => setPendingDeleteCategory(null)}
+      />
+
+      {/* Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-[calc(100vw-2.5rem)]"
+        >
+          {toasts.map((toast) => {
+            const borderClass =
+              toast.variant === 'error'
+                ? 'border-rose-500/50'
+                : toast.variant === 'warning'
+                ? 'border-amber-500/50'
+                : 'border-emerald-500/40';
+
+            const iconEl =
+              toast.variant === 'error' ? (
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              ) : toast.variant === 'warning' ? (
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              );
+
+            return (
+              <div
+                key={toast.id}
+                role={toast.variant === 'error' ? 'alert' : 'status'}
+                className={`bg-white dark:bg-[#0c121e] border ${borderClass} shadow-xl rounded-lg px-4 py-3 flex items-start justify-between gap-3 text-xs`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {iconEl}
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {toast.title}
+                    </p>
+                    {toast.detail && (
+                      <p className="text-slate-600 dark:text-slate-400 leading-relaxed break-words">
+                        {toast.detail}
+                      </p>
+                    )}
+                    {toast.actionLabel && toast.actionPage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePage(toast.actionPage!);
+                          dismissToast(toast.id);
+                        }}
+                        className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline underline-offset-2 pt-0.5 cursor-pointer"
+                      >
+                        <span>{toast.actionLabel}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  aria-label="Dismiss notification"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
       <footer className="border-t border-slate-200 dark:border-slate-900 bg-white dark:bg-[#080c14] mt-12">
         <div className="max-w-[1440px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>Ridge Creative Web Studio</span>
-          <span>Universal client-side workbook parsing, inline editing, and Excel export.</span>
+          <span>Ridge File Vault</span>
+          <span>Local persistent browser storage for Excel, JSON, Markdown, and Text files.</span>
         </div>
       </footer>
     </div>
