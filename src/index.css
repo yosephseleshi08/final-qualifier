@@ -21,3 +21,85 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Dynamic category color bindings (presets + unlimited custom hex colors) */
+.cat-card {
+  border-color: var(--cat-border);
+}
+
+.cat-card-drag {
+  border-color: var(--cat-hex);
+  box-shadow: 0 0 0 2px var(--cat-ring);
+}
+
+.cat-fullscreen-drag {
+  box-shadow: inset 0 0 0 4px var(--cat-ring);
+}
+
+.cat-header {
+  background-color: var(--cat-header-bg);
+}
+
+.cat-icon-box {
+  background-color: var(--cat-tint);
+  border-color: var(--cat-border);
+  color: var(--cat-text-light);
+}
+
+.dark .cat-icon-box {
+  color: var(--cat-text-dark);
+}
+
+.cat-add-btn {
+  background-color: var(--cat-tint);
+  border-color: var(--cat-border);
+  color: var(--cat-text-light);
+}
+
+.dark .cat-add-btn {
+  color: var(--cat-text-dark);
+}
+
+.cat-add-btn:hover {
+  background-color: var(--cat-tint-hover);
+}
+
+.cat-download-btn {
+  background-color: var(--cat-hex);
+  color: var(--cat-btn-fg);
+}
+
+.cat-download-btn:hover {
+  background-color: var(--cat-btn-hover);
+}
+
+.cat-text {
+  color: var(--cat-text-light);
+}
+
+.dark .cat-text {
+  color: var(--cat-text-dark);
+}
+
+.cat-hover-text:hover {
+  color: var(--cat-text-light);
+}
+
+.dark .cat-hover-text:hover {
+  color: var(--cat-text-dark);
+}
+
+.cat-focus-border {
+  border-color: var(--cat-border);
+}
+
+.cat-focus-border:focus {
+  border-color: var(--cat-hex);
+}
+
+.cat-browse-btn:hover {
+  border-color: var(--cat-hex);
+}
+
+.cat-swatch {
+  background-color: var(--cat-hex);
+}

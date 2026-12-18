@@ -18,18 +18,21 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CATEGORY_COLORS,
-  CATEGORY_COLOR_ORDER,
   VAULT_PAGES,
   type VaultCategory,
   type VaultCategoryColor,
   type VaultFileRecord,
 } from '../types/vault';
 import {
+  getCategoryColorLabel,
+  getCategoryCssVars,
+} from '../utils/categoryTheme';
+import {
   ensureRenamedFilename,
   formatBytes,
   formatTimestamp,
 } from '../utils/fileHelpers';
+import { CategoryColorPicker } from './CategoryColorPicker';
 
 interface CategoryVaultCardProps {
   category: VaultCategory;
@@ -89,7 +92,8 @@ export function CategoryVaultCard({
   }, [isColorPickerOpen]);
 
   const pageConfig = VAULT_PAGES[category.pageType];
-  const colorTheme = CATEGORY_COLORS[category.color ?? 'emerald'];
+  const colorVars = getCategoryCssVars(category.color);
+  const colorLabel = getCategoryColorLabel(category.color);
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
   const commitCategoryRename = () => {
@@ -115,16 +119,17 @@ export function CategoryVaultCard({
 
   const renderFileIcon = (file: VaultFileRecord) => {
     if (file.pageType === 'excel') {
-      return <FileSpreadsheet className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
+      return <FileSpreadsheet className="w-4 h-4 shrink-0 cat-text" />;
     }
     if (file.pageType === 'json') {
-      return <FileCode className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
+      return <FileCode className="w-4 h-4 shrink-0 cat-text" />;
     }
-    return <FileText className={`w-4 h-4 shrink-0 ${colorTheme.textClass}`} />;
+    return <FileText className="w-4 h-4 shrink-0 cat-text" />;
   };
 
   return (
     <section
+      style={colorVars}
       onDragOver={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -142,8 +147,8 @@ export function CategoryVaultCard({
           onUploadFilesToCategory(e.dataTransfer.files, category.id);
         }
       }}
-      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors overflow-hidden ${
-        isDragOver ? colorTheme.dragOverClass : colorTheme.cardBorderClass
+      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors overflow-visible ${
+        isDragOver ? 'cat-card-drag' : 'cat-card'
       }`}
     >
       <input
@@ -161,9 +166,7 @@ export function CategoryVaultCard({
       />
 
       {/* Category Header */}
-      <div
-        className={`px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 ${colorTheme.headerBgClass}`}
-      >
+      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 rounded-t-xl cat-header">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
@@ -179,9 +182,7 @@ export function CategoryVaultCard({
             )}
           </button>
 
-          <div
-            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${colorTheme.iconBoxClass}`}
-          >
+          <div className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cat-icon-box">
             <Folder className="w-4 h-4" />
           </div>
 
@@ -200,13 +201,13 @@ export function CategoryVaultCard({
                   }
                 }}
                 aria-label="Category name"
-                className={`w-full px-2.5 py-1 text-sm font-medium bg-slate-50 dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none ${colorTheme.focusBorderClass}`}
+                className="w-full px-2.5 py-1 text-sm font-medium bg-slate-50 dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none cat-focus-border"
               />
               <button
                 type="button"
                 onClick={commitCategoryRename}
                 aria-label="Save category name"
-                className={`p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer ${colorTheme.textClass}`}
+                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer cat-text"
               >
                 <Check className="w-4 h-4" />
               </button>
@@ -228,9 +229,7 @@ export function CategoryVaultCard({
                 {category.name}
               </h2>
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-                <span className={`font-sans font-medium ${colorTheme.textClass}`}>
-                  {colorTheme.label}
-                </span>
+                <span className="font-sans font-medium cat-text">{colorLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span>
                   {files.length} {files.length === 1 ? 'file' : 'files'}
@@ -246,7 +245,7 @@ export function CategoryVaultCard({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.addButtonClass}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer cat-add-btn"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Files</span>
@@ -259,12 +258,12 @@ export function CategoryVaultCard({
               onClick={() => setIsColorPickerOpen((prev) => !prev)}
               aria-expanded={isColorPickerOpen}
               aria-label={`Change color for ${category.name}`}
-              title={`Color: ${colorTheme.label}`}
+              title={`Color: ${colorLabel}`}
               className="inline-flex items-center gap-1.5 px-2.5 py-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70 rounded-md transition-colors cursor-pointer"
             >
               <span
                 aria-hidden="true"
-                className={`w-3 h-3 rounded-full ${colorTheme.swatchClass}`}
+                className="w-3 h-3 rounded-full cat-swatch"
               />
               <Palette className="w-3.5 h-3.5" />
             </button>
@@ -273,42 +272,13 @@ export function CategoryVaultCard({
               <div
                 role="menu"
                 aria-label="Choose category color"
-                className="absolute right-0 mt-2 z-30 w-52 p-3 bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl space-y-2.5"
+                className="absolute right-0 mt-2 z-30 w-60 p-3.5 bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl"
               >
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Category color
-                </p>
-                <div className="grid grid-cols-4 gap-2">
-                  {CATEGORY_COLOR_ORDER.map((colorId) => {
-                    const option = CATEGORY_COLORS[colorId];
-                    const selected = (category.color ?? 'emerald') === colorId;
-                    return (
-                      <button
-                        key={colorId}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        aria-label={option.label}
-                        title={option.label}
-                        onClick={() => {
-                          onChangeCategoryColor(category.id, colorId);
-                          setIsColorPickerOpen(false);
-                        }}
-                        className={`h-8 rounded-md flex items-center justify-center border transition-transform hover:scale-105 cursor-pointer ${
-                          selected
-                            ? 'border-slate-900 dark:border-white bg-slate-100 dark:bg-slate-800'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
-                        }`}
-                      >
-                        <span
-                          className={`w-4 h-4 rounded-full ${option.swatchClass} flex items-center justify-center`}
-                        >
-                          {selected && <Check className="w-2.5 h-2.5 text-white" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <CategoryColorPicker
+                  value={category.color ?? 'emerald'}
+                  onChange={(nextColor) => onChangeCategoryColor(category.id, nextColor)}
+                  onDone={() => setIsColorPickerOpen(false)}
+                />
               </div>
             )}
           </div>
@@ -359,7 +329,7 @@ export function CategoryVaultCard({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.browseHoverClass}`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer cat-browse-btn"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Browse {pageConfig.shortLabel} Files</span>
@@ -390,13 +360,13 @@ export function CategoryVaultCard({
                               if (e.key === 'Escape') setRenamingFileId(null);
                             }}
                             aria-label="New file name"
-                            className={`w-full px-2.5 py-1 text-sm bg-white dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none ${colorTheme.focusBorderClass}`}
+                            className="w-full px-2.5 py-1 text-sm bg-white dark:bg-[#080c14] border rounded-md text-slate-900 dark:text-white focus:outline-none cat-focus-border"
                           />
                           <button
                             type="button"
                             onClick={() => commitFileRename(file)}
                             aria-label="Save file name"
-                            className={`p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer ${colorTheme.textClass}`}
+                            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer cat-text"
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -415,7 +385,7 @@ export function CategoryVaultCard({
                             <button
                               type="button"
                               onClick={() => onPreviewFile(file)}
-                              className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate text-left transition-colors cursor-pointer ${colorTheme.hoverTextClass}`}
+                              className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate text-left transition-colors cursor-pointer cat-hover-text"
                             >
                               {file.name}
                             </button>
@@ -461,7 +431,7 @@ export function CategoryVaultCard({
                         <button
                           type="button"
                           onClick={() => onDownloadFile(file)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.downloadButtonClass}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer cat-download-btn"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>Download</span>

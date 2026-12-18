@@ -5,13 +5,18 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronRight,
   Download,
   Eye,
   FileCode,
   FileSpreadsheet,
   FileText,
+  Folder,
   FolderPlus,
+  LayoutGrid,
+  LayoutList,
   Moon,
+  Pipette,
   Plus,
   Search,
   ShieldCheck,
@@ -19,6 +24,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { CategoryFullscreenView } from './components/CategoryFullscreenView';
 import { CategoryVaultCard } from './components/CategoryVaultCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { FilePreviewModal } from './components/FilePreviewModal';
@@ -33,6 +39,14 @@ import {
   type VaultFileRecord,
   type VaultPageType,
 } from './types/vault';
+import {
+  getCategoryColorLabel,
+  getCategoryCssVars,
+  isPresetColor,
+  normalizeHexColor,
+  pickNextDistinctCategoryColor,
+  resolveCategoryHex,
+} from './utils/categoryTheme';
 import {
   buildVaultFileRecord,
   downloadVaultFile,
@@ -50,6 +64,7 @@ import {
 } from './utils/vaultDb';
 
 const THEME_STORAGE_KEY = 'ridge-vault-theme';
+const VIEW_MODE_STORAGE_KEY = 'ridge-vault-view-mode';
 
 export default function App() {
   const pageFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -68,6 +83,19 @@ export default function App() {
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryColor, setNewCategoryColor] = useState<VaultCategoryColor>('emerald');
+  const [newCategoryHexDraft, setNewCategoryHexDraft] = useState('#10B981');
+
+  const [viewMode, setViewMode] = useState<'expanded' | 'titles'>(() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'titles'
+        ? 'titles'
+        : 'expanded';
+    } catch {
+      return 'expanded';
+    }
+  });
+  const [focusedCategoryId, setFocusedCategoryId] = useState<string | null>(null);
+  const [dragOverTileId, setDragOverTileId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [previewFile, setPreviewFile] = useState<VaultFileRecord | null>(null);
@@ -98,6 +126,14 @@ export default function App() {
       // ignore storage errors
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,9 +262,9 @@ export default function App() {
   }, [files, categories, activePage, normalizedSearch]);
 
   const handleOpenCreateCategory = () => {
-    const nextColor =
-      CATEGORY_COLOR_ORDER[pageCategories.length % CATEGORY_COLOR_ORDER.length];
+    const nextColor = pickNextDistinctCategoryColor(pageCategories.length);
     setNewCategoryColor(nextColor);
+    setNewCategoryHexDraft(resolveCategoryHex(nextColor));
     setIsCreatingCategory(true);
     setNewCategoryName('');
     window.setTimeout(() => newCategoryInputRef.current?.focus(), 40);
@@ -256,6 +292,9 @@ export default function App() {
       await saveCategory(category);
       setCategories((prev) => [...prev, category]);
       setSelectedUploadCategoryId(category.id);
+      if (focusedCategoryId !== null) {
+        setFocusedCategoryId(category.id);
+      }
       setNewCategoryName('');
       setIsCreatingCategory(false);
       pushToast({
@@ -314,7 +353,7 @@ export default function App() {
       setCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
       pushToast({
         variant: 'info',
-        title: `Updated "${target.name}" color to ${CATEGORY_COLORS[nextColor].label}`,
+        title: `Updated "${target.name}" color to ${getCategoryColorLabel(nextColor)}`,
       });
     } catch (err) {
       pushToast({
@@ -332,6 +371,9 @@ export default function App() {
       await deleteCategoryAndFiles(category.id);
       setCategories((prev) => prev.filter((c) => c.id !== category.id));
       setFiles((prev) => prev.filter((f) => f.categoryId !== category.id));
+      if (focusedCategoryId === category.id) {
+        setFocusedCategoryId(null);
+      }
       if (previewFile && previewFile.categoryId === category.id) {
         setPreviewFile(null);
       }
@@ -570,6 +612,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActivePage(pageId);
+                    setFocusedCategoryId(null);
                     setIsCreatingCategory(false);
                   }}
                   aria-current={isActive ? 'page' : undefined}
@@ -622,6 +665,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setActivePage(pageId);
+                  setFocusedCategoryId(null);
                   setIsCreatingCategory(false);
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
@@ -700,6 +744,46 @@ export default function App() {
               )}
             </div>
 
+            {/* Category View Mode Switcher */}
+            <div
+              role="group"
+              aria-label="Category view mode"
+              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-md shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('expanded');
+                  setFocusedCategoryId(null);
+                }}
+                aria-pressed={viewMode === 'expanded'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'expanded'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs dark:shadow-none border border-slate-200/80 dark:border-slate-700'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>Expanded</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('titles');
+                  setFocusedCategoryId(null);
+                }}
+                aria-pressed={viewMode === 'titles'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'titles'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs dark:shadow-none border border-slate-200/80 dark:border-slate-700'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 border border-transparent'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Titles Only</span>
+              </button>
+            </div>
+
             {/* Light / Dark Mode Switcher */}
             <div
               role="group"
@@ -761,7 +845,7 @@ export default function App() {
               <div
                 role="radiogroup"
                 aria-label="Category color"
-                className="flex items-center gap-1.5 shrink-0"
+                className="flex flex-wrap items-center gap-1.5 shrink-0"
               >
                 <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
                   Color:
@@ -777,7 +861,10 @@ export default function App() {
                       aria-checked={selected}
                       aria-label={option.label}
                       title={option.label}
-                      onClick={() => setNewCategoryColor(colorId)}
+                      onClick={() => {
+                        setNewCategoryColor(colorId);
+                        setNewCategoryHexDraft(resolveCategoryHex(colorId));
+                      }}
                       className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
                         option.swatchClass
                       } ${
@@ -790,6 +877,60 @@ export default function App() {
                     </button>
                   );
                 })}
+
+                <span
+                  aria-hidden="true"
+                  className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700"
+                />
+
+                <label
+                  title="Pick any custom color"
+                  className={`relative w-6 h-6 rounded-full overflow-hidden flex items-center justify-center cursor-pointer transition-transform ${
+                    !isPresetColor(newCategoryColor)
+                      ? 'ring-2 ring-offset-2 ring-offset-slate-50 dark:ring-offset-[#0c121e] ring-slate-900 dark:ring-white scale-110'
+                      : 'opacity-90 hover:opacity-100 ring-1 ring-slate-300 dark:ring-slate-600'
+                  }`}
+                  style={{ backgroundColor: resolveCategoryHex(newCategoryColor) }}
+                >
+                  <Pipette className="w-3 h-3 text-white drop-shadow" />
+                  <input
+                    type="color"
+                    value={resolveCategoryHex(newCategoryColor)}
+                    aria-label="Pick custom category color"
+                    onChange={(e) => {
+                      const nextHex = e.target.value.toUpperCase();
+                      setNewCategoryColor(nextHex);
+                      setNewCategoryHexDraft(nextHex);
+                    }}
+                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                  />
+                </label>
+
+                <input
+                  type="text"
+                  value={newCategoryHexDraft}
+                  maxLength={7}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewCategoryHexDraft(val);
+                    if (/^#?[0-9a-fA-F]{6}$/.test(val.trim())) {
+                      const normalized = normalizeHexColor(val);
+                      if (normalized) setNewCategoryColor(normalized);
+                    }
+                  }}
+                  onBlur={() => {
+                    const normalized = normalizeHexColor(newCategoryHexDraft);
+                    if (normalized) {
+                      setNewCategoryColor(normalized);
+                      setNewCategoryHexDraft(normalized);
+                    } else {
+                      setNewCategoryHexDraft(resolveCategoryHex(newCategoryColor));
+                    }
+                  }}
+                  placeholder="#3B82F6"
+                  aria-label="Custom category hex color"
+                  className="w-[4.75rem] px-2 py-1 text-[11px] font-mono uppercase bg-white dark:bg-[#080c14] border border-slate-200 dark:border-slate-700 rounded text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
               </div>
             </div>
 
@@ -986,6 +1127,79 @@ export default function App() {
               <span>Create First Category</span>
             </button>
           </div>
+        ) : viewMode === 'titles' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {pageCategories.map((category) => {
+              const totalCatFiles = pageFiles.filter(
+                (f) => f.categoryId === category.id
+              );
+              const matchingFiles = filesByCategory.get(category.id) ?? [];
+              const totalBytes = totalCatFiles.reduce((sum, f) => sum + f.size, 0);
+              const isDraggingHere = dragOverTileId === category.id;
+
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  style={getCategoryCssVars(category.color)}
+                  onClick={() => {
+                    setFocusedCategoryId(category.id);
+                    setSelectedUploadCategoryId(category.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOverTileId(category.id);
+                  }}
+                  onDragLeave={(e) => {
+                    e.stopPropagation();
+                    setDragOverTileId((prev) =>
+                      prev === category.id ? null : prev
+                    );
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOverTileId(null);
+                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                      handleUploadFiles(e.dataTransfer.files, category.id);
+                    }
+                  }}
+                  className={`group text-left bg-white dark:bg-[#0c121e] border rounded-xl p-5 flex items-center justify-between gap-4 transition-all hover:shadow-md dark:hover:bg-[#101828] cursor-pointer ${
+                    isDraggingHere ? 'cat-card-drag' : 'cat-card'
+                  }`}
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 transition-colors cat-icon-box">
+                      <Folder className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base font-semibold text-slate-900 dark:text-white truncate transition-colors cat-hover-text">
+                        {category.name}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                        <span className="font-sans font-medium cat-text">
+                          {getCategoryColorLabel(category.color)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {normalizedSearch
+                            ? `${matchingFiles.length} matching / ${totalCatFiles.length} total`
+                            : `${totalCatFiles.length} ${
+                                totalCatFiles.length === 1 ? 'file' : 'files'
+                              }`}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatBytes(totalBytes)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-hover:translate-x-0.5 cat-hover-text" />
+                </button>
+              );
+            })}
+          </div>
         ) : (
           <div className="space-y-5">
             {pageCategories.map((category) => {
@@ -1012,6 +1226,40 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Full-Screen Focused Category View (Titles Only mode) */}
+      {viewMode === 'titles' &&
+        focusedCategoryId &&
+        (() => {
+          const focusedCategory =
+            pageCategories.find((c) => c.id === focusedCategoryId) ?? null;
+          if (!focusedCategory) return null;
+          return (
+            <CategoryFullscreenView
+              category={focusedCategory}
+              categoriesOnPage={pageCategories}
+              files={filesByCategory.get(focusedCategory.id) ?? []}
+              searchQuery={searchQuery}
+              isModalOpenAbove={Boolean(previewFile || pendingDeleteCategory)}
+              onSearchChange={setSearchQuery}
+              onClose={() => setFocusedCategoryId(null)}
+              onSelectCategory={(nextId) => {
+                setFocusedCategoryId(nextId);
+                setSelectedUploadCategoryId(nextId);
+              }}
+              onUploadFilesToCategory={handleUploadFiles}
+              onRenameCategory={handleRenameCategory}
+              onChangeCategoryColor={handleChangeCategoryColor}
+              onRequestDeleteCategory={(cat, fileCount) =>
+                setPendingDeleteCategory({ category: cat, fileCount })
+              }
+              onPreviewFile={(file) => setPreviewFile(file)}
+              onDownloadFile={handleDownloadFile}
+              onRenameFile={handleRenameFile}
+              onDeleteFile={handleDeleteFile}
+            />
+          );
+        })()}
 
       {/* File Preview Modal */}
       <FilePreviewModal

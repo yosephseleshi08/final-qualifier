@@ -10,10 +10,10 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CATEGORY_COLORS,
   type VaultCategoryColor,
   type VaultFileRecord,
 } from '../types/vault';
+import { getCategoryCssVars } from '../utils/categoryTheme';
 import {
   decodeBufferAsText,
   downloadVaultFile,
@@ -111,7 +111,7 @@ export function FilePreviewModal({
     onDownloadNotify?.(file);
   };
 
-  const colorTheme = CATEGORY_COLORS[categoryColor];
+  const colorVars = getCategoryCssVars(categoryColor);
 
   const renderTypeIcon = () => {
     if (file.pageType === 'excel') {
@@ -134,17 +134,14 @@ export function FilePreviewModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="preview-modal-title"
+        style={colorVars}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-5xl max-h-[88vh] flex flex-col bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
       >
         {/* Modal Header */}
-        <div
-          className={`px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shrink-0 ${colorTheme.headerBgClass}`}
-        >
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shrink-0 cat-header">
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${colorTheme.iconBoxClass}`}
-            >
+            <div className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 cat-icon-box">
               {renderTypeIcon()}
             </div>
             <div className="min-w-0">
@@ -210,7 +207,7 @@ export function FilePreviewModal({
               >
                 {copied ? (
                   <>
-                    <Check className={`w-3.5 h-3.5 ${colorTheme.textClass}`} />
+                    <Check className="w-3.5 h-3.5 cat-text" />
                     <span>Copied</span>
                   </>
                 ) : (
@@ -225,7 +222,7 @@ export function FilePreviewModal({
             <button
               type="button"
               onClick={handleDownload}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${colorTheme.downloadButtonClass}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer cat-download-btn"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download</span>

@@ -1,6 +1,6 @@
 export type VaultPageType = 'excel' | 'json' | 'md' | 'text';
 
-export type VaultCategoryColor =
+export type PresetCategoryColor =
   | 'emerald'
   | 'sky'
   | 'violet'
@@ -9,6 +9,8 @@ export type VaultCategoryColor =
   | 'teal'
   | 'indigo'
   | 'slate';
+
+export type VaultCategoryColor = PresetCategoryColor | string;
 
 export interface CategoryColorTheme {
   id: VaultCategoryColor;
@@ -26,7 +28,7 @@ export interface CategoryColorTheme {
   browseHoverClass: string;
 }
 
-export const CATEGORY_COLOR_ORDER: VaultCategoryColor[] = [
+export const CATEGORY_COLOR_ORDER: PresetCategoryColor[] = [
   'emerald',
   'sky',
   'violet',
@@ -37,7 +39,7 @@ export const CATEGORY_COLOR_ORDER: VaultCategoryColor[] = [
   'slate',
 ];
 
-export const CATEGORY_COLORS: Record<VaultCategoryColor, CategoryColorTheme> = {
+export const CATEGORY_COLORS: Record<PresetCategoryColor, CategoryColorTheme> = {
   emerald: {
     id: 'emerald',
     label: 'Emerald',
