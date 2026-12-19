@@ -270,3 +270,127 @@ export function parseExcelForPreview(file: VaultFileRecord): {
     };
   }
 }
+
+export interface EditableExcelSheet {
+  name: string;
+  headers: string[];
+  rows: string[][];
+  tailRows?: string[][];
+}
+
+export function encodeTextToBuffer(text: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(text);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+const MAX_EDIT_ROWS = 500;
+
+export function parseExcelForEditing(file: VaultFileRecord): {
+  sheets: EditableExcelSheet[];
+  error?: string;
+} {
+  try {
+    const workbook = XLSX.read(file.data, { type: 'array' });
+    if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+      return {
+        sheets: [{ name: 'Sheet1', headers: ['Column 1'], rows: [['']] }],
+      };
+    }
+
+    const sheets: EditableExcelSheet[] = workbook.SheetNames.map((sheetName) => {
+      const sheet = workbook.Sheets[sheetName];
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+        blankrows: false,
+      });
+
+      if (matrix.length === 0) {
+        return {
+          name: sheetName,
+          headers: ['Column 1'],
+          rows: [],
+        };
+      }
+
+      const maxCols = Math.max(
+        1,
+        matrix.reduce(
+          (max, row) => Math.max(max, Array.isArray(row) ? row.length : 0),
+          0
+        )
+      );
+
+      const firstRow = Array.isArray(matrix[0]) ? matrix[0] : [];
+      const headers = Array.from({ length: maxCols }, (_, idx) => {
+        const val = firstRow[idx];
+        return val === null || val === undefined ? '' : String(val);
+      });
+
+      const bodyMatrix = matrix.slice(1).map((row) =>
+        Array.from({ length: maxCols }, (_, idx) => {
+          const cell = Array.isArray(row) ? row[idx] : '';
+          return cell === null || cell === undefined ? '' : String(cell);
+        })
+      );
+
+      const rows = bodyMatrix.slice(0, MAX_EDIT_ROWS);
+      const tailRows =
+        bodyMatrix.length > MAX_EDIT_ROWS
+          ? bodyMatrix.slice(MAX_EDIT_ROWS)
+          : undefined;
+
+      return {
+        name: sheetName,
+        headers,
+        rows,
+        tailRows,
+      };
+    });
+
+    return { sheets };
+  } catch (err) {
+    return {
+      sheets: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to open spreadsheet for editing.',
+    };
+  }
+}
+
+export function serializeExcelSheetsToBuffer(
+  sheets: EditableExcelSheet[],
+  extension: string
+): ArrayBuffer {
+  const wb = XLSX.utils.book_new();
+  const ext = extension.toLowerCase();
+
+  sheets.forEach((sheetData, idx) => {
+    const colCount = Math.max(1, sheetData.headers.length);
+    const normalizeRow = (row: string[]) =>
+      Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? '');
+
+    const allRows = [
+      normalizeRow(sheetData.headers),
+      ...sheetData.rows.map(normalizeRow),
+      ...(sheetData.tailRows ?? []).map(normalizeRow),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(allRows);
+    const safeName = (sheetData.name || `Sheet${idx + 1}`).slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, safeName);
+  });
+
+  if (ext === '.csv') {
+    const firstSheetName = wb.SheetNames[0];
+    const csvText = firstSheetName ? XLSX.utils.sheet_to_csv(wb.Sheets[firstSheetName]) : '';
+    return encodeTextToBuffer(csvText);
+  }
+
+  const bookType: XLSX.BookType = ext === '.xls' ? 'xls' : 'xlsx';
+  const out = XLSX.write(wb, { type: 'array', bookType }) as ArrayBuffer | Uint8Array;
+  if (out instanceof ArrayBuffer) return out;
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+}
+

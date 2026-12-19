@@ -689,6 +689,30 @@ export default function App() {
     }
   };
 
+  const handleSaveEditedFile = async (updated: VaultFileRecord) => {
+    try {
+      await updateFileRecord(updated);
+      setFiles((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+      if (previewFile?.id === updated.id) {
+        setPreviewFile(updated);
+      }
+      pushToast({
+        variant: updated.validationWarning ? 'warning' : 'success',
+        title: `Saved "${updated.name}"`,
+        detail: updated.validationWarning
+          ? updated.validationWarning
+          : `${updated.fileTypeLabel} · ${formatBytes(updated.size)}`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Save failed',
+        detail: err instanceof Error ? err.message : 'Unable to save file changes.',
+      });
+      throw err;
+    }
+  };
+
   const handleDeleteFile = async (file: VaultFileRecord) => {
     try {
       await deleteFileById(file.id);
@@ -1538,6 +1562,7 @@ export default function App() {
         categoryColor={previewCategoryColor}
         onClose={() => setPreviewFile(null)}
         onSelectFile={(nextFile) => setPreviewFile(nextFile)}
+        onSaveFile={handleSaveEditedFile}
         onDownloadNotify={(downloaded) =>
           pushToast({
             variant: 'success',
