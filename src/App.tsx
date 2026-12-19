@@ -564,6 +564,20 @@ export default function App() {
     : undefined;
   const previewCategoryName = previewCategory?.name;
   const previewCategoryColor = previewCategory?.color ?? 'emerald';
+  const previewSiblingFiles = useMemo(() => {
+    if (!previewFile) return [];
+    if (normalizedSearch && previewFile.pageType === activePage) {
+      const filtered = filesByCategory.get(previewFile.categoryId) ?? [];
+      if (filtered.some((item) => item.id === previewFile.id)) {
+        return filtered;
+      }
+    }
+    return files.filter(
+      (item) =>
+        item.categoryId === previewFile.categoryId &&
+        item.pageType === previewFile.pageType
+    );
+  }, [previewFile, normalizedSearch, activePage, filesByCategory, files]);
 
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#080c14] text-slate-900 dark:text-slate-100 transition-colors duration-150">
@@ -1264,9 +1278,11 @@ export default function App() {
       {/* File Preview Modal */}
       <FilePreviewModal
         file={previewFile}
+        filesInCategory={previewSiblingFiles}
         categoryName={previewCategoryName}
         categoryColor={previewCategoryColor}
         onClose={() => setPreviewFile(null)}
+        onSelectFile={(nextFile) => setPreviewFile(nextFile)}
         onDownloadNotify={(downloaded) =>
           pushToast({
             variant: 'success',

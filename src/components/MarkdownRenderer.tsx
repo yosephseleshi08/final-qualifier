@@ -75,9 +75,10 @@ function renderInline(text: string): React.ReactNode[] {
 
 interface MarkdownRendererProps {
   content: string;
+  fullScreen?: boolean;
 }
 
-export function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, fullScreen = false }: MarkdownRendererProps) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -307,5 +308,9 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
     );
   }
 
-  return <div className="max-w-3xl">{blocks}</div>;
+  return (
+    <div className={fullScreen ? 'max-w-4xl mx-auto' : 'max-w-3xl'}>
+      {blocks}
+    </div>
+  );
 }
