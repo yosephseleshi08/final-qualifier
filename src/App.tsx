@@ -13,6 +13,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  GripVertical,
   LayoutGrid,
   LayoutList,
   Moon,
@@ -48,6 +49,14 @@ import {
   resolveCategoryHex,
 } from './utils/categoryTheme';
 import {
+  DRAG_MIME_CATEGORY,
+  getHorizontalDropPosition,
+  isExternalFileDrag,
+  reorderByIds,
+  type ActiveDragItem,
+  type DropPosition,
+} from './utils/dragHelpers';
+import {
   buildVaultFileRecord,
   downloadVaultFile,
   formatBytes,
@@ -57,6 +66,7 @@ import {
   deleteCategoryAndFiles,
   deleteFileById,
   loadAllVaultData,
+  saveCategoriesBatch,
   saveCategory,
   saveFiles,
   seedDefaultCategoriesIfEmpty,
@@ -96,6 +106,11 @@ export default function App() {
   });
   const [focusedCategoryId, setFocusedCategoryId] = useState<string | null>(null);
   const [dragOverTileId, setDragOverTileId] = useState<string | null>(null);
+  const [activeDrag, setActiveDrag] = useState<ActiveDragItem | null>(null);
+  const [categoryDropTarget, setCategoryDropTarget] = useState<{
+    id: string;
+    position: DropPosition;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [previewFile, setPreviewFile] = useState<VaultFileRecord | null>(null);
@@ -279,11 +294,16 @@ export default function App() {
 
     const chosenColor = customColor ?? newCategoryColor;
     const now = new Date().toISOString();
+    const maxOrder = pageCategories.reduce(
+      (max, c, idx) => Math.max(max, c.sortOrder ?? idx),
+      -1
+    );
     const category: VaultCategory = {
       id: `cat_${activePage}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       pageType: activePage,
       name,
       color: chosenColor,
+      sortOrder: maxOrder + 1,
       createdAt: now,
       updatedAt: now,
     };
@@ -395,6 +415,148 @@ export default function App() {
     }
   };
 
+  const clearDragState = () => {
+    setActiveDrag(null);
+    setCategoryDropTarget(null);
+    setDragOverTileId(null);
+  };
+
+  const handleReorderCategories = async (
+    draggedCategoryId: string,
+    targetCategoryId: string,
+    position: DropPosition
+  ) => {
+    if (draggedCategoryId === targetCategoryId) return;
+
+    const reorderedPageCats = reorderByIds(
+      pageCategories,
+      draggedCategoryId,
+      targetCategoryId,
+      position
+    ).map((cat, idx) => ({
+      ...cat,
+      sortOrder: idx,
+    }));
+
+    const otherPageCats = categories.filter((c) => c.pageType !== activePage);
+    setCategories([...otherPageCats, ...reorderedPageCats]);
+
+    try {
+      await saveCategoriesBatch(reorderedPageCats);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to save category order',
+        detail: err instanceof Error ? err.message : 'Storage write error.',
+      });
+    }
+  };
+
+  const handleMoveOrReorderFile = async (
+    draggedFileId: string,
+    targetCategoryId: string,
+    targetFileId: string | null,
+    position: DropPosition
+  ) => {
+    const draggedFile = files.find((f) => f.id === draggedFileId);
+    if (!draggedFile) return;
+
+    const sourceCategoryId = draggedFile.categoryId;
+    const isSameCategory = sourceCategoryId === targetCategoryId;
+
+    if (isSameCategory && (!targetFileId || targetFileId === draggedFileId)) {
+      return;
+    }
+
+    const updatedFilesToPersist: VaultFileRecord[] = [];
+    const targetCatName =
+      categories.find((c) => c.id === targetCategoryId)?.name ?? 'vault';
+
+    let nextFiles: VaultFileRecord[];
+
+    if (isSameCategory) {
+      const catFiles = files.filter((f) => f.categoryId === sourceCategoryId);
+      const reordered = reorderByIds(
+        catFiles,
+        draggedFileId,
+        targetFileId!,
+        position
+      ).map((file, idx) => ({
+        ...file,
+        sortOrder: idx,
+      }));
+      updatedFilesToPersist.push(...reordered);
+
+      const otherFiles = files.filter((f) => f.categoryId !== sourceCategoryId);
+      nextFiles = [...otherFiles, ...reordered];
+    } else {
+      const sourceFiles = files
+        .filter((f) => f.categoryId === sourceCategoryId && f.id !== draggedFileId)
+        .map((file, idx) => ({
+          ...file,
+          sortOrder: idx,
+        }));
+
+      const targetFilesRaw = files.filter((f) => f.categoryId === targetCategoryId);
+      const movedFile: VaultFileRecord = {
+        ...draggedFile,
+        categoryId: targetCategoryId,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const insertedTarget = [...targetFilesRaw];
+      if (targetFileId) {
+        const targetIdx = insertedTarget.findIndex((f) => f.id === targetFileId);
+        if (targetIdx >= 0) {
+          const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+          insertedTarget.splice(insertAt, 0, movedFile);
+        } else {
+          insertedTarget.unshift(movedFile);
+        }
+      } else {
+        insertedTarget.unshift(movedFile);
+      }
+
+      const normalizedTarget = insertedTarget.map((file, idx) => ({
+        ...file,
+        sortOrder: idx,
+      }));
+
+      updatedFilesToPersist.push(...sourceFiles, ...normalizedTarget);
+
+      const untouched = files.filter(
+        (f) => f.categoryId !== sourceCategoryId && f.categoryId !== targetCategoryId
+      );
+      nextFiles = [...untouched, ...sourceFiles, ...normalizedTarget];
+    }
+
+    // Keep global files array sorted consistently by sortOrder then newest createdAt
+    nextFiles.sort((a, b) => {
+      const ao = a.sortOrder ?? Number.POSITIVE_INFINITY;
+      const bo = b.sortOrder ?? Number.POSITIVE_INFINITY;
+      if (ao !== bo) return ao - bo;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+    setFiles(nextFiles);
+
+    try {
+      await saveFiles(updatedFilesToPersist);
+      if (!isSameCategory) {
+        pushToast({
+          variant: 'info',
+          title: `Moved "${draggedFile.name}" to "${targetCatName}"`,
+        });
+      }
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to save file order',
+        detail: err instanceof Error ? err.message : 'Storage write error.',
+      });
+    }
+  };
+
   const handleUploadFiles = async (
     fileList: FileList | File[],
     explicitCategoryId?: string
@@ -452,9 +614,19 @@ export default function App() {
         targetCategoryId = created.id;
       }
 
-      const builtRecords = await Promise.all(
+      const builtRecordsRaw = await Promise.all(
         validFiles.map((f) => buildVaultFileRecord(f, activePage, targetCategoryId))
       );
+
+      const existingInCat = files.filter((f) => f.categoryId === targetCategoryId);
+      const minOrder = existingInCat.reduce(
+        (min, f) => Math.min(min, f.sortOrder ?? 0),
+        0
+      );
+      const builtRecords = builtRecordsRaw.map((record, idx) => ({
+        ...record,
+        sortOrder: minOrder - builtRecordsRaw.length + idx,
+      }));
 
       await saveFiles(builtRecords);
       setFiles((prev) => [...builtRecords, ...prev]);
@@ -973,11 +1145,16 @@ export default function App() {
         {/* Page Upload Dropzone */}
         <div
           onDragOver={(e) => {
+            if (activeDrag || !isExternalFileDrag(e.dataTransfer)) return;
             e.preventDefault();
             setIsPageDragging(true);
           }}
           onDragLeave={() => setIsPageDragging(false)}
           onDrop={(e) => {
+            if (activeDrag || !isExternalFileDrag(e.dataTransfer)) {
+              setIsPageDragging(false);
+              return;
+            }
             e.preventDefault();
             setIsPageDragging(false);
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -1150,40 +1327,99 @@ export default function App() {
               const matchingFiles = filesByCategory.get(category.id) ?? [];
               const totalBytes = totalCatFiles.reduce((sum, f) => sum + f.size, 0);
               const isDraggingHere = dragOverTileId === category.id;
+              const isTileBeingDragged =
+                activeDrag?.type === 'category' && activeDrag.id === category.id;
+              const tileDropPos =
+                categoryDropTarget?.id === category.id
+                  ? categoryDropTarget.position
+                  : null;
+              const tileDropClass = isDraggingHere
+                ? 'cat-card-drag'
+                : tileDropPos === 'before'
+                ? 'cat-card cat-drop-left'
+                : tileDropPos === 'after'
+                ? 'cat-card cat-drop-right'
+                : 'cat-card';
 
               return (
                 <button
                   key={category.id}
                   type="button"
+                  draggable
                   style={getCategoryCssVars(category.color)}
                   onClick={() => {
                     setFocusedCategoryId(category.id);
                     setSelectedUploadCategoryId(category.id);
                   }}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData(DRAG_MIME_CATEGORY, category.id);
+                    e.dataTransfer.setData('text/plain', category.name);
+                    setActiveDrag({ type: 'category', id: category.id });
+                  }}
                   onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragOverTileId(category.id);
+                    if (activeDrag?.type === 'category') {
+                      if (activeDrag.id === category.id) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      const position = getHorizontalDropPosition(
+                        e.clientX,
+                        e.currentTarget.getBoundingClientRect()
+                      );
+                      setCategoryDropTarget({ id: category.id, position });
+                      return;
+                    }
+
+                    if (isExternalFileDrag(e.dataTransfer)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverTileId(category.id);
+                    }
                   }}
                   onDragLeave={(e) => {
-                    e.stopPropagation();
+                    const nextTarget = e.relatedTarget as Node | null;
+                    if (nextTarget && e.currentTarget.contains(nextTarget)) return;
                     setDragOverTileId((prev) =>
                       prev === category.id ? null : prev
+                    );
+                    setCategoryDropTarget((prev) =>
+                      prev?.id === category.id ? null : prev
                     );
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    const draggedCatId =
+                      e.dataTransfer.getData(DRAG_MIME_CATEGORY) ||
+                      (activeDrag?.type === 'category' ? activeDrag.id : '');
+                    if (draggedCatId) {
+                      const position = getHorizontalDropPosition(
+                        e.clientX,
+                        e.currentTarget.getBoundingClientRect()
+                      );
+                      handleReorderCategories(draggedCatId, category.id, position);
+                      clearDragState();
+                      return;
+                    }
                     setDragOverTileId(null);
                     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                       handleUploadFiles(e.dataTransfer.files, category.id);
                     }
                   }}
-                  className={`group text-left bg-white dark:bg-[#0c121e] border rounded-xl p-5 flex items-center justify-between gap-4 transition-all hover:shadow-md dark:hover:bg-[#101828] cursor-pointer ${
-                    isDraggingHere ? 'cat-card-drag' : 'cat-card'
+                  onDragEnd={clearDragState}
+                  className={`group text-left bg-white dark:bg-[#0c121e] border rounded-xl p-5 flex items-center justify-between gap-3 transition-all hover:shadow-md dark:hover:bg-[#101828] cursor-grab active:cursor-grabbing ${tileDropClass} ${
+                    isTileBeingDragged ? 'opacity-45' : ''
                   }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      title="Drag to reorder category"
+                      aria-hidden="true"
+                      className="p-0.5 -ml-1.5 text-slate-300 group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-400 shrink-0"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </span>
                     <div className="w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 transition-colors cat-icon-box">
                       <Folder className="w-5 h-5" />
                     </div>
@@ -1224,6 +1460,24 @@ export default function App() {
                   category={category}
                   files={catFiles}
                   isFiltered={Boolean(normalizedSearch)}
+                  activeDrag={activeDrag}
+                  categoryDropPosition={
+                    categoryDropTarget?.id === category.id
+                      ? categoryDropTarget.position
+                      : null
+                  }
+                  onDragStartItem={(item) => setActiveDrag(item)}
+                  onDragEndItem={clearDragState}
+                  onCategoryDragOver={(targetId, position) =>
+                    setCategoryDropTarget({ id: targetId, position })
+                  }
+                  onCategoryDragLeave={(targetId) =>
+                    setCategoryDropTarget((prev) =>
+                      prev?.id === targetId ? null : prev
+                    )
+                  }
+                  onDropCategory={handleReorderCategories}
+                  onMoveOrReorderFile={handleMoveOrReorderFile}
                   onUploadFilesToCategory={handleUploadFiles}
                   onRenameCategory={handleRenameCategory}
                   onChangeCategoryColor={handleChangeCategoryColor}
@@ -1262,6 +1516,7 @@ export default function App() {
                 setSelectedUploadCategoryId(nextId);
               }}
               onUploadFilesToCategory={handleUploadFiles}
+              onMoveOrReorderFile={handleMoveOrReorderFile}
               onRenameCategory={handleRenameCategory}
               onChangeCategoryColor={handleChangeCategoryColor}
               onRequestDeleteCategory={(cat, fileCount) =>

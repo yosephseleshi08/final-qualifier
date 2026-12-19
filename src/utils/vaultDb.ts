@@ -92,8 +92,18 @@ export async function loadAllVaultData(): Promise<{
       reqToPromise(fileStore.getAll() as IDBRequest<VaultFileRecord[]>),
     ]);
 
-    categories.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    files.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    categories.sort((a, b) => {
+      const ao = a.sortOrder ?? Number.POSITIVE_INFINITY;
+      const bo = b.sortOrder ?? Number.POSITIVE_INFINITY;
+      if (ao !== bo) return ao - bo;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+    files.sort((a, b) => {
+      const ao = a.sortOrder ?? Number.POSITIVE_INFINITY;
+      const bo = b.sortOrder ?? Number.POSITIVE_INFINITY;
+      if (ao !== bo) return ao - bo;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
 
     return { categories, files };
   });
@@ -103,6 +113,14 @@ export async function saveCategory(category: VaultCategory): Promise<void> {
   return runTx(STORE_CATEGORIES, 'readwrite', async (tx) => {
     const store = tx.objectStore(STORE_CATEGORIES);
     await reqToPromise(store.put(category));
+  });
+}
+
+export async function saveCategoriesBatch(categories: VaultCategory[]): Promise<void> {
+  if (categories.length === 0) return;
+  return runTx(STORE_CATEGORIES, 'readwrite', async (tx) => {
+    const store = tx.objectStore(STORE_CATEGORIES);
+    await Promise.all(categories.map((category) => reqToPromise(store.put(category))));
   });
 }
 

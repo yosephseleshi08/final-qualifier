@@ -103,3 +103,20 @@
 .cat-swatch {
   background-color: var(--cat-hex);
 }
+
+.cat-drop-top {
+  box-shadow: inset 0 3px 0 0 var(--cat-hex);
+}
+
+.cat-drop-bottom {
+  box-shadow: inset 0 -3px 0 0 var(--cat-hex);
+}
+
+.cat-drop-left {
+  box-shadow: inset 4px 0 0 0 var(--cat-hex);
+}
+
+.cat-drop-right {
+  box-shadow: inset -4px 0 0 0 var(--cat-hex);
+}
+

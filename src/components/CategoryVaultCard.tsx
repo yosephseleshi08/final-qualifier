@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  GripVertical,
   Palette,
   Pencil,
   Plus,
@@ -28,6 +29,14 @@ import {
   getCategoryCssVars,
 } from '../utils/categoryTheme';
 import {
+  DRAG_MIME_CATEGORY,
+  DRAG_MIME_FILE,
+  getVerticalDropPosition,
+  isExternalFileDrag,
+  type ActiveDragItem,
+  type DropPosition,
+} from '../utils/dragHelpers';
+import {
   ensureRenamedFilename,
   formatBytes,
   formatTimestamp,
@@ -38,6 +47,19 @@ interface CategoryVaultCardProps {
   category: VaultCategory;
   files: VaultFileRecord[];
   isFiltered: boolean;
+  activeDrag: ActiveDragItem | null;
+  categoryDropPosition: DropPosition | null;
+  onDragStartItem: (item: ActiveDragItem) => void;
+  onDragEndItem: () => void;
+  onCategoryDragOver: (targetCategoryId: string, position: DropPosition) => void;
+  onCategoryDragLeave: (targetCategoryId: string) => void;
+  onDropCategory: (draggedCategoryId: string, targetCategoryId: string, position: DropPosition) => void;
+  onMoveOrReorderFile: (
+    draggedFileId: string,
+    targetCategoryId: string,
+    targetFileId: string | null,
+    position: DropPosition
+  ) => void;
   onUploadFilesToCategory: (files: FileList | File[], categoryId: string) => void;
   onRenameCategory: (categoryId: string, newName: string) => void;
   onChangeCategoryColor: (categoryId: string, color: VaultCategoryColor) => void;
@@ -52,6 +74,14 @@ export function CategoryVaultCard({
   category,
   files,
   isFiltered,
+  activeDrag,
+  categoryDropPosition,
+  onDragStartItem,
+  onDragEndItem,
+  onCategoryDragOver,
+  onCategoryDragLeave,
+  onDropCategory,
+  onMoveOrReorderFile,
   onUploadFilesToCategory,
   onRenameCategory,
   onChangeCategoryColor,
@@ -64,14 +94,27 @@ export function CategoryVaultCard({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const colorMenuRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [isExternalDragOver, setIsExternalDragOver] = useState(false);
+  const [isCrossFileDragOver, setIsCrossFileDragOver] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
+
+  const [fileDropTarget, setFileDropTarget] = useState<{
+    id: string;
+    position: DropPosition;
+  } | null>(null);
 
   const [isRenamingCategory, setIsRenamingCategory] = useState(false);
   const [categoryDraft, setCategoryDraft] = useState(category.name);
 
   const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState('');
+
+  useEffect(() => {
+    if (!activeDrag) {
+      setFileDropTarget(null);
+      setIsCrossFileDragOver(false);
+    }
+  }, [activeDrag]);
 
   useEffect(() => {
     if (!isColorPickerOpen) return;
@@ -95,6 +138,8 @@ export function CategoryVaultCard({
   const colorVars = getCategoryCssVars(category.color);
   const colorLabel = getCategoryColorLabel(category.color);
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+
+  const isBeingDragged = activeDrag?.type === 'category' && activeDrag.id === category.id;
 
   const commitCategoryRename = () => {
     const trimmed = categoryDraft.trim();
@@ -127,28 +172,93 @@ export function CategoryVaultCard({
     return <FileText className="w-4 h-4 shrink-0 cat-text" />;
   };
 
+  const cardDropClass =
+    isExternalDragOver || isCrossFileDragOver
+      ? 'cat-card-drag'
+      : categoryDropPosition === 'before'
+      ? 'cat-card cat-drop-top'
+      : categoryDropPosition === 'after'
+      ? 'cat-card cat-drop-bottom'
+      : 'cat-card';
+
   return (
     <section
       style={colorVars}
       onDragOver={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsDragOver(true);
+        if (activeDrag?.type === 'category') {
+          if (activeDrag.id === category.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          const position = getVerticalDropPosition(
+            e.clientY,
+            e.currentTarget.getBoundingClientRect()
+          );
+          onCategoryDragOver(category.id, position);
+          return;
+        }
+
+        if (activeDrag?.type === 'file') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          if (activeDrag.sourceCategoryId !== category.id) {
+            setIsCrossFileDragOver(true);
+          }
+          return;
+        }
+
+        if (isExternalFileDrag(e.dataTransfer)) {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsExternalDragOver(true);
+        }
       }}
       onDragLeave={(e) => {
-        e.stopPropagation();
-        setIsDragOver(false);
+        const nextTarget = e.relatedTarget as Node | null;
+        if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+        setIsExternalDragOver(false);
+        setIsCrossFileDragOver(false);
+        setFileDropTarget(null);
+        onCategoryDragLeave(category.id);
       }}
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        setIsDragOver(false);
+        setIsExternalDragOver(false);
+        setIsCrossFileDragOver(false);
+        setFileDropTarget(null);
+
+        const draggedCatId =
+          e.dataTransfer.getData(DRAG_MIME_CATEGORY) ||
+          (activeDrag?.type === 'category' ? activeDrag.id : '');
+        if (draggedCatId) {
+          const position = getVerticalDropPosition(
+            e.clientY,
+            e.currentTarget.getBoundingClientRect()
+          );
+          onDropCategory(draggedCatId, category.id, position);
+          onDragEndItem();
+          return;
+        }
+
+        const draggedFileId =
+          e.dataTransfer.getData(DRAG_MIME_FILE) ||
+          (activeDrag?.type === 'file' ? activeDrag.id : '');
+        if (draggedFileId) {
+          if (activeDrag?.sourceCategoryId !== category.id) {
+            onMoveOrReorderFile(draggedFileId, category.id, null, 'before');
+          }
+          onDragEndItem();
+          return;
+        }
+
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           onUploadFilesToCategory(e.dataTransfer.files, category.id);
         }
       }}
-      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-colors overflow-visible ${
-        isDragOver ? 'cat-card-drag' : 'cat-card'
+      className={`bg-white dark:bg-[#0c121e] border rounded-xl transition-all overflow-visible ${cardDropClass} ${
+        isBeingDragged ? 'opacity-45' : ''
       }`}
     >
       <input
@@ -165,9 +275,42 @@ export function CategoryVaultCard({
         }}
       />
 
-      {/* Category Header */}
-      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 rounded-t-xl cat-header">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+      {/* Category Header (Draggable to reorder categories) */}
+      <div
+        draggable={!isRenamingCategory && !isColorPickerOpen}
+        onDragStart={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            target.closest('button, input, select, label, a, [role="menu"]') &&
+            !target.closest('[data-drag-handle="category"]')
+          ) {
+            e.preventDefault();
+            return;
+          }
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData(DRAG_MIME_CATEGORY, category.id);
+          e.dataTransfer.setData('text/plain', category.name);
+          onDragStartItem({ type: 'category', id: category.id });
+        }}
+        onDragEnd={() => {
+          setIsExternalDragOver(false);
+          setIsCrossFileDragOver(false);
+          setFileDropTarget(null);
+          onDragEndItem();
+        }}
+        className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 rounded-t-xl cat-header cursor-grab active:cursor-grabbing"
+      >
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span
+            data-drag-handle="category"
+            title="Drag to reorder category"
+            aria-hidden="true"
+            className="p-1 -ml-1 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 shrink-0 cursor-grab active:cursor-grabbing"
+          >
+            <GripVertical className="w-4 h-4" />
+          </span>
+
           <button
             type="button"
             onClick={() => setCollapsed((prev) => !prev)}
@@ -340,12 +483,100 @@ export function CategoryVaultCard({
             <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {files.map((file) => {
                 const isRenaming = renamingFileId === file.id;
+                const isFileDragging = activeDrag?.type === 'file' && activeDrag.id === file.id;
+                const dropPos = fileDropTarget?.id === file.id ? fileDropTarget.position : null;
+                const dropLineClass =
+                  dropPos === 'before'
+                    ? 'cat-drop-top'
+                    : dropPos === 'after'
+                    ? 'cat-drop-bottom'
+                    : '';
+
                 return (
                   <li
                     key={file.id}
-                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-[#080c14]/60 transition-colors"
+                    draggable={!isRenaming}
+                    onDragStart={(e) => {
+                      const target = e.target as HTMLElement | null;
+                      if (
+                        target &&
+                        target.closest('button, input, select, label, a') &&
+                        !target.closest('[data-drag-handle="file"]')
+                      ) {
+                        e.preventDefault();
+                        return;
+                      }
+                      e.stopPropagation();
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData(DRAG_MIME_FILE, file.id);
+                      e.dataTransfer.setData('text/plain', file.name);
+                      onDragStartItem({
+                        type: 'file',
+                        id: file.id,
+                        sourceCategoryId: category.id,
+                      });
+                    }}
+                    onDragOver={(e) => {
+                      if (activeDrag?.type !== 'file') return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (activeDrag.sourceCategoryId !== category.id) {
+                        setIsCrossFileDragOver(true);
+                      }
+                      if (activeDrag.id === file.id) {
+                        setFileDropTarget(null);
+                        return;
+                      }
+                      const position = getVerticalDropPosition(
+                        e.clientY,
+                        e.currentTarget.getBoundingClientRect()
+                      );
+                      setFileDropTarget({ id: file.id, position });
+                    }}
+                    onDragLeave={(e) => {
+                      const nextTarget = e.relatedTarget as Node | null;
+                      if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+                      setFileDropTarget((prev) => (prev?.id === file.id ? null : prev));
+                    }}
+                    onDrop={(e) => {
+                      if (activeDrag?.type !== 'file' && !e.dataTransfer.getData(DRAG_MIME_FILE)) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const draggedFileId =
+                        e.dataTransfer.getData(DRAG_MIME_FILE) || activeDrag?.id || '';
+                      const position = getVerticalDropPosition(
+                        e.clientY,
+                        e.currentTarget.getBoundingClientRect()
+                      );
+                      setFileDropTarget(null);
+                      setIsCrossFileDragOver(false);
+                      if (draggedFileId) {
+                        onMoveOrReorderFile(draggedFileId, category.id, file.id, position);
+                      }
+                      onDragEndItem();
+                    }}
+                    onDragEnd={() => {
+                      setFileDropTarget(null);
+                      setIsCrossFileDragOver(false);
+                      onDragEndItem();
+                    }}
+                    className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-[#080c14]/60 transition-colors cursor-grab active:cursor-grabbing ${dropLineClass} ${
+                      isFileDragging ? 'opacity-40' : ''
+                    }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        data-drag-handle="file"
+                        title="Drag to reorder or move file"
+                        aria-hidden="true"
+                        className="p-0.5 -ml-1 text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400 shrink-0 cursor-grab active:cursor-grabbing"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </span>
+
                       {renderFileIcon(file)}
 
                       {isRenaming ? (
@@ -468,3 +699,4 @@ export function CategoryVaultCard({
     </section>
   );
 }
+

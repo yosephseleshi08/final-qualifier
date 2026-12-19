@@ -201,6 +201,7 @@ export interface VaultCategory {
   pageType: VaultPageType;
   name: string;
   color?: VaultCategoryColor;
+  sortOrder?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -214,6 +215,7 @@ export interface VaultFileRecord {
   fileTypeLabel: string;
   mimeType: string;
   size: number;
+  sortOrder?: number;
   createdAt: string;
   updatedAt: string;
   data: ArrayBuffer;
